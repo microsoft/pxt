@@ -81,7 +81,7 @@ export class HeaderBar extends data.Component<ISettingsProps, {}> {
     onPlayWithFriendsClick = (evt: any) => {
         evt.preventDefault();
         pxt.tickEvent("menu.playwithfriends", undefined, { interactiveConsent: true });
-        window.open(pxt.multiplayer.SHORT_LINK(), "_blank");
+        pxt.BrowserUtils.safeOpen(pxt.multiplayer.SHORT_LINK(), "_blank");
     }
 
     protected getView = (): HeaderBarView => {

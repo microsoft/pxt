@@ -35,7 +35,7 @@ export function openHelpUrl(url: string) {
         _openHelpUrl(url);
     }
     else {
-        window.open(url);
+        pxt.BrowserUtils.safeOpen(url);
     }
 }
 

@@ -360,7 +360,7 @@ export function showPRDialogAsync(repo: string, prURL: string): Promise<void> {
     }).then(res => {
         if (res) {
             pxt.tickEvent("app.commit.pr");
-            window.open(prURL, "_blank")
+            pxt.BrowserUtils.safeOpen(prURL, "_blank")
             // wait for the user to click "I'm done"
             return showPRDialogAsync(repo, prURL)
         }
@@ -706,7 +706,7 @@ export function showReportAbuseAsync(pubId?: string) {
             </div>,
         }).then(res => {
             if (res) {
-                window.open("https://github.com/contact/report-content", "_blank");
+                pxt.BrowserUtils.safeOpen("https://github.com/contact/report-content", "_blank");
             }
         });
         return;

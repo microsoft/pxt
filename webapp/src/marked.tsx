@@ -368,7 +368,7 @@ export class MarkedContent extends data.Component<MarkedContentProps, MarkedCont
                     inlineVideo.parentElement.appendChild(pipInstructionButton);
                     pipInstructionButton.addEventListener("click", () => {
                         pxt.tickEvent("video.pip.firefoxHelp");
-                        window.open("/firefox-picture-in-picture", "_blank");
+                        pxt.BrowserUtils.safeOpen("/firefox-picture-in-picture", "_blank");
                     });
                     pipInstructionButton.addEventListener("keydown", e => fireClickOnEnter(e as any));
                     pipInstructionButton.className = "common-button";

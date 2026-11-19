@@ -1634,7 +1634,7 @@ export class Editor extends toolboxeditor.ToolboxEditor {
                             if (dep && dep.verProtocol() == "github") {
                                 // rewrite url to point to current endpoint
                                 url = `/pkg/${dep.verArgument().replace(/#.*$/, '')}#${m[2]}`;
-                                window.open(url, m[1]);
+                                pxt.BrowserUtils.safeOpen(url, m[1]);
                                 return; // TODO support serving package docs in docs frame.
                             }
                         };
@@ -1649,7 +1649,7 @@ export class Editor extends toolboxeditor.ToolboxEditor {
                         } else if (/^\//.test(url)) {
                             this.parent.setSideDoc(url);
                         } else {
-                            window.open(url, 'docs');
+                            pxt.BrowserUtils.safeOpen(url, 'docs');
                         }
                     });
 

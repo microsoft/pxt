@@ -96,7 +96,7 @@ export function inflateButtonProps(props: ButtonProps) {
     const clickHandler = (ev: React.MouseEvent) => {
         if (onClickEvent) onClickEvent(ev);
         if (onClick) onClick();
-        if (href) window.open(href, target || "_blank", "noopener,noreferrer")
+        if (href) pxt.BrowserUtils.safeOpen(href, target || "_blank", "noopener,noreferrer")
         ev.stopPropagation();
         ev.preventDefault();
     }

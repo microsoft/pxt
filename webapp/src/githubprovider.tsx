@@ -36,7 +36,7 @@ export class GithubProvider extends cloudsync.ProviderBase {
         pxt.github.token = undefined;
         super.logout();
 
-        window.open("https://github.com/logout", '_blank');
+        pxt.BrowserUtils.safeOpen("https://github.com/logout", '_blank');
     }
 
     hasToken(): boolean {

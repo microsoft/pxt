@@ -286,7 +286,7 @@ export async function initAsync(cfg: SimulatorConfig) {
                         core.confirmAsync(modalOpts)
                             .then((selection) => {
                                 if (hasTrustedLink && selection == 1) {
-                                    window.open(msg.linkButtonHref, '_blank');
+                                    pxt.BrowserUtils.safeOpen(msg.linkButtonHref, '_blank');
                                 }
                             });
                     }

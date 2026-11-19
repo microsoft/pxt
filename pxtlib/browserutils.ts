@@ -1340,6 +1340,24 @@ namespace pxt.BrowserUtils {
         }
     }
 
+    export function safeOpen(url: string, target?: string, features?: string) {
+        try {
+            const parsed = new URL(url);
+            if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+                return window.open(url, target, features);
+            }
+            else {
+                pxt.tickEvent('pxt.safeOpenError', { msg: "Invalid protocol", url });
+                pxt.U.userError(lf("Unable to open link '{0}'", url));
+            }
+        }
+        catch (e) {
+            // invalid url, probably a relative link like "/some/path"
+            return window.open(url, target, features);
+        }
+        return undefined;
+    }
+
     export function popupWindow(url: string, title: string, popUpWidth: number, popUpHeight: number) {
         try {
             const winLeft = window.screenLeft ? window.screenLeft : window.screenX;

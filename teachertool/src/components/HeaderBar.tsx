@@ -20,14 +20,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = () => {
     function onBrandIconClick() {
         pxt.tickEvent(Ticks.BrandLink);
         if (appTheme?.logoUrl) {
-            window.open(appTheme.logoUrl);
+            pxt.BrowserUtils.safeOpen(appTheme.logoUrl);
         }
     }
 
     function onOrgClick() {
         pxt.tickEvent(Ticks.OrgLink);
         if (appTheme?.organizationUrl) {
-            window.open(appTheme.organizationUrl);
+            pxt.BrowserUtils.safeOpen(appTheme.organizationUrl);
         }
     }
 

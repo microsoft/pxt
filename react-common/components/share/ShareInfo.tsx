@@ -116,7 +116,7 @@ export const ShareInfo = (props: ShareInfoProps) => {
             setShareState("publish-vscode");
 
             pxt.tickEvent(`share.openInVscode`);
-            window.open(vscodeDevUrl + publishedShareData.url.split("/").pop(), "_blank");
+            pxt.BrowserUtils.safeOpen(vscodeDevUrl + publishedShareData.url.split("/").pop(), "_blank");
         }
         else setShareState("share")
     }
@@ -212,7 +212,7 @@ export const ShareInfo = (props: ShareInfoProps) => {
 
     const handleKioskHelpClick = () => {
         const kioskDocumentationUrl = "https://arcade.makecode.com/hardware/kiosk";
-        window.open(kioskDocumentationUrl, "_blank");
+        pxt.BrowserUtils.safeOpen(kioskDocumentationUrl, "_blank");
     }
 
     const handleQRCodeClick = () => {
@@ -262,7 +262,7 @@ export const ShareInfo = (props: ShareInfoProps) => {
         // NOTE: It is allowable to log the shareId here because this is within the multiplayer context.
         // In this context, the user has consented to allowing the shareId being made public.
         pxt.tickEvent(`share.hostMultiplayerShared`, { shareId });
-        window.open(multiplayerHostUrl, "_blank");
+        pxt.BrowserUtils.safeOpen(multiplayerHostUrl, "_blank");
 
         setShareData(publishedShareData);
         if (!publishedShareData?.error) setShareState("publish");

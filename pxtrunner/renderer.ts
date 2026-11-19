@@ -264,7 +264,7 @@ function fillWithWidget(
         $editBtn.click(() => {
             pxt.tickEvent("docs.btn", { button: "edit" });
             compressed.then(buf => {
-                window.open(`${getEditUrl(options)}/#project:${ts.pxtc.encodeBase64(pxt.Util.uint8ArrayToString(buf))}`, 'pxt');
+                pxt.BrowserUtils.safeOpen(`${getEditUrl(options)}/#project:${ts.pxtc.encodeBase64(pxt.Util.uint8ArrayToString(buf))}`, 'pxt');
             });
         });
         $menu.append($editBtn);

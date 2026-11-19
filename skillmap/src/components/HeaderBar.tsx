@@ -225,7 +225,7 @@ export class HeaderBarImpl extends React.Component<HeaderBarProps> {
 
         const homeUrl = pxt.U.getHomeUrl();
         if (homeUrl) {
-            window.open(homeUrl);
+            pxt.BrowserUtils.safeOpen(homeUrl);
         }
     }
 

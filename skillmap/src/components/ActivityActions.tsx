@@ -88,7 +88,7 @@ export class ActivityActionsImpl extends React.Component<ActivityActionsProps> {
     protected handleSaveToProjectsClick = () => {
         const { completedHeaderId, mapId, activityId } = this.props;
         tickEvent("skillmap.export", { path: mapId || "", activity: activityId || "" });
-        window.open(`${editorUrl}#skillmapimport:${completedHeaderId}`)
+        pxt.BrowserUtils.safeOpen(`${editorUrl}#skillmapimport:${completedHeaderId}`)
     }
 
     render() {

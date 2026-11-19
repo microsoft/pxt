@@ -259,7 +259,7 @@ export class EditorToolbar extends data.Component<ISettingsProps, EditorToolbarS
 
     protected onHelpClick = () => {
         pxt.tickEvent("editortools.downloadhelp");
-        window.open(pxt.appTarget.appTheme.downloadDialogTheme?.downloadMenuHelpURL);
+        pxt.BrowserUtils.safeOpen(pxt.appTarget.appTheme.downloadDialogTheme?.downloadMenuHelpURL);
     }
 
     protected getCompileButton(view: View): JSX.Element[] {

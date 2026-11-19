@@ -2290,7 +2290,7 @@ function applyCodeCardAction(projectView: IProjectView, ticSrc: "projects" | "he
             }
             break;
         case "link":
-            window.open(((/^https:\/\//i.test(url)) || (/^\//i.test(url)) ? url : ''), "_blank");
+            pxt.BrowserUtils.safeOpen(((/^https:\/\//i.test(url)) || (/^\//i.test(url)) ? url : ''), "_blank");
             break;
         default:
             const m = /^\/#tutorial:([a-z0A-Z0-9\-\/]+)$/.exec(url); // Tutorial

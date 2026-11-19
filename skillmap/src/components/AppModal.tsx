@@ -133,7 +133,7 @@ export class AppModalImpl extends React.Component<AppModalProps, AppModalState> 
 
         const shareId = shareInfo.url.split("/").slice(-1)[0];
         const multiplayerHostUrl = `${domain}multiplayer?host=${shareId}`;
-        window.open(multiplayerHostUrl, "_blank");
+        pxt.BrowserUtils.safeOpen(multiplayerHostUrl, "_blank");
     }
 
     protected getCompletionActionText(action: MapCompletionAction) {
@@ -183,7 +183,7 @@ export class AppModalImpl extends React.Component<AppModalProps, AppModalState> 
                     if (previousActivity?.headerId) {
                         action.onClick = () => {
                             tickEvent("skillmap.reward.action.editor", { path: mapId, activity: reward.activityId });
-                            window.open(`${editorUrl}#skillmapimport:${previousActivity.headerId}`);
+                            pxt.BrowserUtils.safeOpen(`${editorUrl}#skillmapimport:${previousActivity.headerId}`);
                         };
                         modalActions.push(action as ModalAction);
                     }
@@ -214,7 +214,10 @@ export class AppModalImpl extends React.Component<AppModalProps, AppModalState> 
 
         const onCertificateClick = () => {
             tickEvent("skillmap.openCertificate", { path: mapId, activity: activity!.activityId });
-            window.open((reward as MapRewardCertificate).url || skillMap!.completionUrl);
+            const url = (reward as MapRewardCertificate).url || skillMap!.completionUrl;
+            if (url) {
+                pxt.BrowserUtils.safeOpen(url);
+            }
         };
 
         const onButtonClick = reward ? onCertificateClick : dispatchNextModal
@@ -482,7 +485,7 @@ export class AppModalImpl extends React.Component<AppModalProps, AppModalState> 
                 { type: "application/pdf" }
             );
             const blobUrl = URL.createObjectURL(blobObj);
-            window.open(blobUrl, "_blank", "noopener noreferrer");
+            pxt.BrowserUtils.safeOpen(blobUrl, "_blank", "noopener noreferrer");
         }
 
         const buttons: ModalAction[] = [];
@@ -496,7 +499,8 @@ export class AppModalImpl extends React.Component<AppModalProps, AppModalState> 
             if (isApprovedPdfCert) {
                 handleNamedCert();
             } else {
-                window.open(reward.url || skillMap!.completionUrl);
+                const url = reward.url || skillMap!.completionUrl;
+                if (url) pxt.BrowserUtils.safeOpen(url);
             }
 
             if (hasPendingModals) {

@@ -51,7 +51,7 @@ export default function Render() {
 
         const homeUrl = pxt.U.getHomeUrl();
         if (homeUrl) {
-            window.open(homeUrl, "_self");
+            pxt.BrowserUtils.safeOpen(homeUrl, "_self");
         }
     };
 

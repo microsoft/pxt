@@ -40,7 +40,7 @@ export class RewardActionsImpl extends React.Component<RewardActionsProps> {
     protected handlePlayGameClick = () => {
         const { previousHeaderId, mapId, activityId } = this.props;
         tickEvent("skillmap.play", { path: mapId || "", activity: activityId || "" });
-        window.open(`${editorUrl}#skillmapimport:${previousHeaderId}`)
+        pxt.BrowserUtils.safeOpen(`${editorUrl}#skillmapimport:${previousHeaderId}`)
     }
 
     render() {

@@ -1632,7 +1632,7 @@ export class ProjectView
     handleMessage(msg: pxsim.SimulatorMessage) {
         switch (msg.type) {
             case "opendoc":
-                window.open((msg as pxsim.SimulatorOpenDocMessage).url, "_blank");
+                pxt.BrowserUtils.safeOpen((msg as pxsim.SimulatorOpenDocMessage).url, "_blank");
                 this.setState({ sideDocsCollapsed: true, sideDocsLoadUrl: '' })
                 break;
             case "tutorial":
@@ -4244,7 +4244,7 @@ export class ProjectView
         if (dependent)
             url = url + (url.indexOf('?') > -1 ? '&' : '?') + "nestededitorsim=1&lockededitor=1";
         url += "#header:" + hd.id;
-        const w = window.open(url, pxt.appTarget.id + hd.id);
+        const w = pxt.BrowserUtils.safeOpen(url, pxt.appTarget.id + hd.id);
         if (w) {
             pxt.log(`dependent editor window registered`)
             simulator.driver.registerDependentEditor(w);
@@ -4499,13 +4499,13 @@ export class ProjectView
         if (pxt.shell.isReadOnly()) {
             if (epkg.header.pubId) { }
             editUrl += `#pub:${epkg.header.pubId}`;
-            window.open(editUrl, '_blank');
+            pxt.BrowserUtils.safeOpen(editUrl, '_blank');
         }
         else this.exportAsync()
             .then(fileContent => {
                 pxt.tickEvent("sandbox.openfulleditor");
                 editUrl += `#project:${fileContent}`;
-                window.open(editUrl, '_blank')
+                pxt.BrowserUtils.safeOpen(editUrl, '_blank')
             });
     }
 

@@ -528,7 +528,7 @@ class FileTreeItem extends sui.StatelessUIElement<FileTreeItemProps> {
         pxt.tickEvent("explorer.file.preview");
         e.preventDefault();
         e.stopPropagation();
-        window.open(this.props.previewUrl, "_blank");
+        pxt.BrowserUtils.safeOpen(this.props.previewUrl, "_blank");
     }
 
     handleShare(e: React.MouseEvent<HTMLElement>) {

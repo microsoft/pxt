@@ -8,7 +8,7 @@ export const UserNotification = (props: UserNotificationProps) => {
     const { message, icon, actionText, link, xicon, title } = props.notification;
 
     const onActionClick = () => {
-        window.open(link, "_blank");
+        pxt.BrowserUtils.safeOpen(link, "_blank");
     }
 
 
