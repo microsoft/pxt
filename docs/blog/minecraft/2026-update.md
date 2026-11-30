@@ -28,11 +28,11 @@ One of the great things about Minecraft is all the cool new entities that are al
 
 ⛏️ **Spears** – now available in all materials
  
-![Spear](/static/blog/minecraft/2026-update/spear.png "Inside the Sulfer Caves")
+![Spear items](/static/blog/minecraft/2026-update/spear.png "Spear block and items")
  
 ⛏️ **Copper armor and tools** – are rated between stone and iron for durability
 
-![Copper](/static/blog/minecraft/2026-update/copper.png "Inside the Sulfer Caves")
+![Copper items](/static/blog/minecraft/2026-update/copper.png "Copper items")
 
 ⛏️ **Crossbow** – similar to a regular bow but can take fireworks as ammunition!
 
