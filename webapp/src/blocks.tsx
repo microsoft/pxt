@@ -2404,7 +2404,8 @@ export class Editor extends toolboxeditor.ToolboxEditor {
 
         this.currentFlyoutKey = flyoutName;
         const flyout = this.editor.getFlyout();
-        flyout.show(xmlList);
+        const overrides = xmlList.filter(block => block?.getAttribute("data-isBlockConfigOverride") === "true");
+        flyout.show(pxtblockly.filterOverriddenToolboxParents(xmlList, overrides));
         flyout.scrollToStart();
     }
 

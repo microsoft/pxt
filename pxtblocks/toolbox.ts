@@ -10,6 +10,8 @@ import { fromFormatToHex, fromHexToFormat, fromHSVToFormat, getFieldTypesForForm
 
 const primitiveTypeRegex = /^(string|number|boolean)$/;
 
+const toolboxParentInputs = new WeakMap<Element, Element>();
+
 const typeDefaults: pxt.Map<{ field: string, block: string, defaultValue: string }> = {
     "string": {
         field: "TEXT",
@@ -500,10 +502,39 @@ export function createToolboxBlock(info: pxtc.BlocksInfo, fn: pxtc.SymbolInfo, c
 
     if (parent) {
         parentInput.appendChild(block);
+        toolboxParentInputs.set(parent, parentInput);
         return parent;
     }
 
     return block;
+}
+
+/** Removes generated wrappers whose parent and input are already represented by a visible tutorial override. */
+export function filterOverriddenToolboxParents(blocks: Element[], overrides: Element[]): Element[] {
+    if (!overrides.length) return blocks;
+
+    return blocks.filter(block => {
+        const generatedInput = toolboxParentInputs.get(block);
+        if (!generatedInput || generatedInput.parentElement !== block) return true;
+
+        const inputName = generatedInput.getAttribute("name");
+        const childType = generatedInput.firstElementChild?.getAttribute("type");
+        if (!inputName || !childType) return true;
+
+        return !overrides.some(override => {
+            if (override.getAttribute("type") !== block.getAttribute("type")) return false;
+
+            const input = Array.from(override.children).find(child =>
+                child.localName === "value" && child.getAttribute("name") === inputName);
+            if (!input) return false;
+
+            // A connected block takes precedence over its fallback shadow.
+            const children = Array.from(input.children);
+            const child = children.find(node => node.localName === "block")
+                || children.find(node => node.localName === "shadow");
+            return child?.getAttribute("type") === childType;
+        });
+    });
 }
 
 export function mkPredicateBlock(type: string) {
