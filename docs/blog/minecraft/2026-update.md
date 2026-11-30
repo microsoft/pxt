@@ -58,12 +58,11 @@ One of the great things about Minecraft is all the cool new entities that are al
 
 ![New mobs](/static/blog/minecraft/2026-update/new-mobs.png "New mobs in this update") 
 
-
 ## Grid picker 
 
 As you’ve been browsing through all the new entities, you might have also noticed that we have finally improved our grid picker to make it easier to find things.  We updated the look to align better with the Minecraft in-game inventory. You’ll see the familiar tabs at the top to categorize different types of entities. And you’ll see a plus **(+)** icon for grouped or collapsed tiles along with the number of items in that group. When you expand a group of tiles, they will be displayed in the rows below. And, you can always make use of the search bar to find exactly what you’re looking for.
 
-![New mobs](/static/blog/minecraft/2026-update/grid-picker.png "New mobs in this update") 
+![Grid picker](/static/blog/minecraft/2026-update/grid-picker.png "Grid picker with search and grouping") 
 
 ## Accessible Blocks 
 
@@ -71,7 +70,7 @@ We’ve updated MakeCode for Minecraft with the latest [Blockly library](https:/
 
 Keyboard controls are now on by default, so you can switch seamlessly between the mouse and the keyboard to select, move and place blocks on the workspace. The keyboard shortcut menu can be accessed using **Ctrl + /** on Windows or **⌘ + /** on Mac.
 
-![Keyboard controls](/static/blog/minecraft/2026-update/keyboard-controls.png "New mobs in this update") 
+![Keyboard controls](/static/blog/minecraft/2026-update/keyboard-controls.png "Keyboard shortcut menu") 
 
 The most common screen readers, including NVDA, JAWS, Windows Narrator, Mac Voice Over, and ChromeVox are also supported for block-based programming. Simply turn on your preferred screen reader and navigate around the MakeCode user interface to hear descriptions and actions you can take.
 
@@ -91,7 +90,7 @@ We’ve improved the documentation pane in the code editor window. It now shows 
 
 In the same Project tools floating menu on the Workspace, we have a new backpack feature which allows you to save code snippets across projects. Right-click a block or block container and select **Add to Backpack** or drag blocks from the Workspace into your backpack area to save. Then click on the plus icon **(+)** or drag saved snippets from your backpack into a project when you want to reuse.
 
-<backpack.mp4>
+![Backpack feature](/static/blog/minecraft/2026-update/backpack.gif "Save code to your backpack")
 
 ## Extensions Gallery 
 
