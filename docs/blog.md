@@ -1,5 +1,13 @@
 # Microsoft MakeCode Blog
 
+## [MakeCode Minecraft 2026 Update](/blog/minecraft/2026-update)
+
+November 30th, 2026 by [Jaqster](https://github.com/jaqster)
+
+Just in time for the holidays! We’re releasing the MakeCode update for Minecraft Education with a bunch of new goodies for you.
+
+**[Continue reading this blog post](/blog/minecraft/2026-update)**
+
 ## [A Decade of Making and Coding](/blog/10th-anniversary)
 
 September 25th, 2026 by [Jaqster](https://github.com/jaqster)
