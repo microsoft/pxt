@@ -111,6 +111,65 @@ describe("tutorial Toolbox title zoom", () => {
             return block;
         }
 
+        function assignmentOverride(input: string): Element {
+            const block = Blockly.utils.xml.textToDom(`<block type="variables_set">
+                <value name="VALUE">
+                    <block type="music_playable_play">
+                        <value name="toPlay">${input}</value>
+                    </block>
+                </value>
+            </block>`);
+            block.setAttribute("data-isBlockConfigOverride", "true");
+            return block;
+        }
+
+        function chainedVariant(id: string): Element {
+            const play: pxtc.SymbolInfo = {
+                qName: "music.play",
+                name: "play",
+                namespace: "music",
+                fileName: "main.ts",
+                kind: pxtc.SymbolKind.Function,
+                retType: "void",
+                parameters: [{ name: "toPlay", type: "number", description: "" }],
+                attributes: pxtc.parseCommentString(`//% blockId=music_playable_play
+                    //% block="play $toPlay"`)
+            };
+            const middle: pxtc.SymbolInfo = {
+                ...play,
+                name: "middle",
+                qName: "music.middle",
+                retType: "number",
+                parameters: [{ name: "innerArg", type: "number", description: "" }],
+                attributes: pxtc.parseCommentString(`//% blockId=music_middle
+                    //% block="middle $innerArg"
+                    //% toolboxParent=music_playable_play
+                    //% toolboxParentArgument=toPlay`)
+            };
+            const child: pxtc.SymbolInfo = {
+                ...middle,
+                name: id,
+                qName: `music.${id}`,
+                parameters: [],
+                attributes: pxtc.parseCommentString(`//% blockId=${id}
+                    //% block="${id}"
+                    //% toolboxParent=music_middle
+                    //% toolboxParentArgument=innerArg`)
+            };
+            const info: pxtc.BlocksInfo = {
+                apis: { byQName: {}, jres: {} },
+                blocks: [play, middle, child],
+                blocksById: {
+                    [play.attributes.blockId]: play,
+                    [middle.attributes.blockId]: middle,
+                    [id]: child
+                },
+                enumsByName: {},
+                kindsByName: {}
+            };
+            return pxtblockly.createToolboxBlock(info, child, pxt.blocks.compileInfo(child));
+        }
+
         function shown(entries: Element[]): Element[] {
             let result: Element[];
             const flyout = { show: (blocks: Element[]) => { result = blocks; }, scrollToStart: () => { } };
@@ -146,6 +205,35 @@ describe("tutorial Toolbox title zoom", () => {
             const tone = variant("music_tone_playable");
 
             chai.assert.deepEqual(shown([song, tone]), [song, tone]);
+        });
+
+        it("finds tracked metadata inside a set-variable wrapper and on cloned rows", () => {
+            const song = variant("music_song_field_editor");
+            const wrapped = Blockly.utils.xml.textToDom(`<block type="variables_set">
+                <value name="VALUE"></value>
+            </block>`);
+            wrapped.querySelector("value").appendChild(song);
+            const cloned = song.cloneNode(true) as Element;
+            pxtblockly.copyToolboxParentInputInfo(song, cloned);
+
+            const configuredSong = assignmentOverride(`<block type="music_song_field_editor"></block>`);
+            chai.assert.deepEqual(shown([wrapped, cloned, configuredSong]), [configuredSong]);
+        });
+
+        it("matches an assignment override by its value-returning parent", () => {
+            const song = variant("music_song_field_editor");
+            const configuredSong = assignmentOverride(`<block type="music_song_field_editor"></block>`);
+
+            chai.assert.deepEqual(shown([song, configuredSong]), [configuredSong]);
+        });
+
+        it("matches the recorded input through chained toolbox-parent wrappers", () => {
+            const chained = chainedVariant("music_chained_child");
+            const configuredChained = override(`<block type="music_middle">
+                <value name="innerArg"><block type="music_chained_child"></block></value>
+            </block>`);
+
+            chai.assert.deepEqual(shown([chained, configuredChained]), [configuredChained]);
         });
     });
 

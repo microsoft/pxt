@@ -2511,6 +2511,7 @@ export class Editor extends toolboxeditor.ToolboxEditor {
                         const mutatedBlocks: Element[] = [];
                         mutationValues.forEach(mutation => {
                             const mutatedBlock = blockXml.cloneNode(true) as HTMLElement;
+                            pxtblockly.copyToolboxParentInputInfo(blockXml, mutatedBlock);
                             pxtblockly.mutateToolboxBlock(mutatedBlock, fn.attributes.mutate, mutation);
                             mutatedBlocks.push(mutatedBlock);
                         });

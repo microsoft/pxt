@@ -10,7 +10,26 @@ import { fromFormatToHex, fromHexToFormat, fromHSVToFormat, getFieldTypesForForm
 
 const primitiveTypeRegex = /^(string|number|boolean)$/;
 
-const toolboxParentInputs = new WeakMap<Element, Element>();
+interface ToolboxParentInputInfo {
+    parentType: string;
+    inputPath: { localName: string, attributeName?: string, attributeValue?: string }[];
+    childType: string;
+}
+
+const toolboxParentInputs = new WeakMap<Element, ToolboxParentInputInfo>();
+
+function getToolboxParentInputPath(parent: Element, input: Element) {
+    const path: ToolboxParentInputInfo["inputPath"] = [];
+    for (let node = input; node && node !== parent; node = node.parentElement) {
+        const localName = node.localName === "shadow" ? "block" : node.localName;
+        const attributeName = localName === "value" ? "name"
+            : localName === "block" ? "type"
+                : undefined;
+        const attributeValue = attributeName && node.getAttribute(attributeName);
+        path.unshift({ localName, attributeName, attributeValue });
+    }
+    return path;
+}
 
 const typeDefaults: pxt.Map<{ field: string, block: string, defaultValue: string }> = {
     "string": {
@@ -502,11 +521,20 @@ export function createToolboxBlock(info: pxtc.BlocksInfo, fn: pxtc.SymbolInfo, c
 
     if (parent) {
         parentInput.appendChild(block);
-        toolboxParentInputs.set(parent, parentInput);
+        toolboxParentInputs.set(parent, {
+            parentType: parent.getAttribute("type"),
+            inputPath: getToolboxParentInputPath(parent, parentInput),
+            childType: block.getAttribute("type")
+        });
         return parent;
     }
 
     return block;
+}
+
+export function copyToolboxParentInputInfo(source: Element, destination: Element) {
+    const info = toolboxParentInputs.get(source);
+    if (info) toolboxParentInputs.set(destination, info);
 }
 
 /** Removes generated wrappers whose parent and input are already represented by a visible tutorial override. */
@@ -514,27 +542,57 @@ export function filterOverriddenToolboxParents(blocks: Element[], overrides: Ele
     if (!overrides.length) return blocks;
 
     return blocks.filter(block => {
-        const generatedInput = toolboxParentInputs.get(block);
-        if (!generatedInput || generatedInput.parentElement !== block) return true;
-
-        const inputName = generatedInput.getAttribute("name");
-        const childType = generatedInput.firstElementChild?.getAttribute("type");
-        if (!inputName || !childType) return true;
+        const parentInfo = getToolboxParentInfo(block);
+        if (!parentInfo) return true;
 
         return !overrides.some(override => {
-            if (override.getAttribute("type") !== block.getAttribute("type")) return false;
+            return getBlockCandidates(override).some(candidate => {
+                if (candidate.getAttribute("type") !== parentInfo.parentType) return false;
+                const input = getToolboxParentInput(candidate, parentInfo.inputPath);
+                if (!input) return false;
 
-            const input = Array.from(override.children).find(child =>
-                child.localName === "value" && child.getAttribute("name") === inputName);
-            if (!input) return false;
-
-            // A connected block takes precedence over its fallback shadow.
-            const children = Array.from(input.children);
-            const child = children.find(node => node.localName === "block")
-                || children.find(node => node.localName === "shadow");
-            return child?.getAttribute("type") === childType;
+                // A connected block takes precedence over its fallback shadow.
+                const children = Array.from(input.children);
+                const child = children.find(node => node.localName === "block")
+                    || children.find(node => node.localName === "shadow");
+                return child?.getAttribute("type") === parentInfo.childType;
+            });
         });
     });
+}
+
+function getToolboxParentInfo(block: Element) {
+    const info = toolboxParentInputs.get(block);
+    if (info) return info;
+
+    for (const descendant of Array.from(block.querySelectorAll("*"))) {
+        const descendantInfo = toolboxParentInputs.get(descendant);
+        if (descendantInfo) return descendantInfo;
+    }
+    return undefined;
+}
+
+function getBlockCandidates(block: Element) {
+    return [block, ...Array.from(block.querySelectorAll("block, shadow")).filter(candidate =>
+        candidate.localName !== "shadow"
+        || !Array.from(candidate.parentElement.children).some(child => child.localName === "block"))];
+}
+
+function getToolboxParentInput(parent: Element, path: ToolboxParentInputInfo["inputPath"]) {
+    let node = parent;
+    for (const segment of path) {
+        if (segment.localName === "block") {
+            node = Array.from(node.children).find(child => child.localName === "block")
+                || Array.from(node.children).find(child => child.localName === "shadow");
+            if (node?.getAttribute(segment.attributeName) !== segment.attributeValue) return undefined;
+        } else {
+            node = Array.from(node.children).find(child =>
+                child.localName === segment.localName
+                && (!segment.attributeName || child.getAttribute(segment.attributeName) === segment.attributeValue));
+        }
+        if (!node) return undefined;
+    }
+    return node;
 }
 
 export function mkPredicateBlock(type: string) {
