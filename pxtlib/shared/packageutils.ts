@@ -13,6 +13,12 @@ namespace pxt.packageUtils {
         return !!config && !!config.disablesVariants && config.disablesVariants.indexOf(variant) >= 0;
     }
 
+    /** Identifies native build files whose contents are supplied by the target bundle. */
+    export function isBuildFile(filename: string): boolean {
+        return ["Makefile", "sdkconfig.defaults", "CMakeLists.txt"].indexOf(filename) >= 0 ||
+            U.endsWith(filename, ".mk");
+    }
+
     /** Removes obsolete native build settings from a parsed package config, warning for each field. */
     export function removeUnsupportedPackageConfigFields(
         config: PackageConfig,

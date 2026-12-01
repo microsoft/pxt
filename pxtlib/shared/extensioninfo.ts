@@ -136,7 +136,7 @@ namespace pxt.cpp {
      * Generates native extension files from pxt.json and project files, with dependencies
      * under pxt_modules/<directory>/. Dependencies resolve by directory, pxt.json name,
      * or their prefix before "---".
-     * Bundled packages supply missing Makefile, sdkconfig.defaults, and CMakeLists.txt files.
+     * Bundled packages supply missing Makefile, *.mk, sdkconfig.defaults, and CMakeLists.txt files.
      * Supplied compile switches replace the target's variant switches.
      * The target must not have variant overrides applied.
      * @example getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches)
@@ -151,7 +151,6 @@ namespace pxt.cpp {
         const appTarget = getAppTargetVariant(target, variant);
         if (compileSwitches) appTarget.compile.switches = { ...compileSwitches };
         const bundledPackages = appTarget.bundledpkgs || {};
-        const bundledBuildFiles = ["Makefile", "sdkconfig.defaults", "CMakeLists.txt"];
         const constsName = "dal.d.ts"
         let sourcePath = "/source/"
         let disabledDeps = ""
@@ -182,7 +181,7 @@ namespace pxt.cpp {
             return paths && paths[0];
         };
         const readFile = (pkg: ExtensionPackage, name: string): string => {
-            if (bundledBuildFiles.indexOf(name) >= 0 && pkg.path) {
+            if (packageUtils.isBuildFile(name) && pkg.path) {
                 const id = pkg.path.slice("pxt_modules/".length, -1);
                 const bundledFile = bundledPackages[id] && bundledPackages[id][name];
                 if (bundledFile != null) return bundledFile;
@@ -234,14 +233,6 @@ namespace pxt.cpp {
                 id => !!runtimePackages[resolvePath(id)],
                 condition => host.logger.log(`invalid dependency expression: ${condition} in ${pkg.id}`)
             );
-            if (pkg.path) {
-                const id = pkg.path.slice("pxt_modules/".length, -1);
-                const bundledFiles = bundledPackages[id];
-                for (const name of bundledBuildFiles) {
-                    if (bundledFiles && bundledFiles[name] != null && pkg.files.indexOf(name) < 0)
-                        pkg.files.push(name);
-                }
-            }
         }
 
         const mainDeps: ExtensionPackage[] = [];
@@ -282,8 +273,7 @@ namespace pxt.cpp {
                 config: pkg.config,
                 version: pkg.version,
                 files: pkg.files.filter(fn => fn == constsName ||
-                    /\.(h|cpp|c|S|s|mk)$/.test(fn) ||
-                    ["Makefile", "sdkconfig.defaults", "CMakeLists.txt"].indexOf(fn) >= 0)
+                    /\.(h|cpp|c|S|s)$/.test(fn) || packageUtils.isBuildFile(fn))
                     .map(fn => [fn, readFile(pkg, fn)])
             }))
         });
@@ -354,7 +344,7 @@ namespace pxt.cpp {
             }
 
             for (const fn of pkg.files) {
-                if (["Makefile", "sdkconfig.defaults", "CMakeLists.txt"].indexOf(fn) >= 0 || U.endsWith(fn, ".mk")) {
+                if (packageUtils.isBuildFile(fn)) {
                     res.generatedFiles["/" + fn] = readFile(pkg, fn)
                 }
             }

@@ -80,11 +80,12 @@ namespace pxt.cpp {
             const original = configs[path];
             const id = path ? path.slice("pxt_modules/".length, -1) : "this";
 
-            const nativeFiles = packageUtils.getConfigFiles(
+            const packageFiles = packageUtils.getConfigFiles(
                 original, !path, appTarget, dep => !!runtimePackages[resolvePath(dep)],
                 condition => pxt.log(`invalid dependency expression: ${condition} in ${id}`)
             ).filter(filename => filename == "dal.d.ts" ||
-                /\.(h|cpp|c|S|s|mk)$/.test(filename));
+                /\.(h|cpp|c|S|s)$/.test(filename) || packageUtils.isBuildFile(filename));
+            const nativeFiles = packageFiles.filter(filename => !packageUtils.isBuildFile(filename));
 
             const disabled = packageUtils.isVariantDisabled(original, variant) ||
                 Object.keys(dependencies(path)).some(dep =>
@@ -93,7 +94,8 @@ namespace pxt.cpp {
             const config: PackageConfig = {
                 name: path ? original.name : "this",
                 dependencies: {},
-                files: nativeFiles
+                // Agent Note: keep selected build-file names, not contents; dependency flattening loses their guards.
+                files: packageFiles
             };
 
             if (disabled) config.disablesVariants = [variant];
@@ -110,7 +112,7 @@ namespace pxt.cpp {
             }
 
             if (original.codal) config.codal = original.codal;
-            if (path && !nativeFiles.length && !disabled && !config.yotta && !config.codal) continue;
+            if (path && !packageFiles.length && !disabled && !config.yotta && !config.codal) continue;
             if (path) nativeDependencies[id] = packages[path];
             requestFiles[path + "pxt.json"] = canonicalJson(config);
             for (const filename of nativeFiles) {
