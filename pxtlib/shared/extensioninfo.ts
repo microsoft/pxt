@@ -1208,7 +1208,13 @@ int main() {
         if (res.generatedFiles["/Makefile"]) {
             let inc = ""
             let add = (name: string, ext: string) => {
-                inc += `${name} = ${allFilesWithExt(ext).join(" ")}\n`
+                const paths = allFilesWithExt(ext)
+                for (const path of paths) {
+                    if (/[^a-zA-Z0-9_./-]/.test(path) ||
+                        path.split("/").some(part => !part || part == ".."))
+                        U.userError(lf("Invalid native file path for Makefile.inc: {0}", path))
+                }
+                inc += `${name} = ${paths.join(" ")}\n`
             }
             add("PXT_C", ".c")
             add("PXT_CPP", ".cpp")
