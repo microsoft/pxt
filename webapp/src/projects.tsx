@@ -2787,7 +2787,7 @@ export class ChooseHwDialog extends data.Component<ISettingsProps, ChooseHwDialo
                                 onClick={card.onClick}
                             />
                         )}
-                        {variants.map(cfg =>
+                        {variants.filter(cfg => !cfg.hideHwVariantCard).map(cfg =>
                             <codecard.CodeCardView
                                 key={'variant' + cfg.name}
                                 name={cfg.card.name}
