@@ -106,19 +106,19 @@ describe("library-owned picker catalogs", () => {
             dep.isLoaded = true;
             files[id] = { "pickers.jres": JSON.stringify({
                 "*": { namespace: `${id}.pickers`, mimeType: "application/x-makecode-grid-picker" },
-                icons: { gridPickerCatalogOwner: "alpha", gridPickerCatalog: {
+                icons: { gridPickerCatalog: {
                     name: "Images",
                     tabs: [{ id: "all", name: "All", flat: true, weight: 0 }, { id: "animals", name: "Animals", tags: ["animal"], weight: 80 }],
                     groups: [{ id: "birds", name: "Birds", tags: ["bird"] }],
-                    filters: [{ id: "playable", name: "Playable", tags: ["playable"] }],
-                    assetTags: id === "alpha" ? {
-                        "TEST_HORSE": ["mount", "MOUNT"],
-                        "animals.Horse": ["wild"],
-                        "assets.horse": ["?favorite"],
-                        "Missing.Constant": ["mount"]
-                    } : { "animals.Horse": ["mount"] }
+                    filters: [{ id: "playable", name: "Playable", tags: ["playable"] }]
                 } },
-                more: { gridPickerCatalog: { name: "More", tabs: [{ id: "all", name: "All", flat: true }] } }
+                tags: id === "alpha" ? { assetTags: {
+                    "TEST_HORSE": ["mount", "MOUNT"],
+                    "animals.Horse": ["wild"],
+                    "assets.horse": ["?favorite"],
+                    "assets.saddle": ["gear"],
+                    "Missing.Constant": ["mount"]
+                } } : { assetTagsOwner: "alpha", assetTags: { "animals.Horse": ["mount"] } }
             }) };
             main.deps[id] = dep;
         }
@@ -133,9 +133,10 @@ describe("library-owned picker catalogs", () => {
         chai.expect(Object.keys(resources)).contains("alpha.pickers.icons").and.contains("beta.pickers.icons");
     });
 
-    it("shares namespaced tags across the owner's catalogs and warns without failing on unknown references", () => {
+    it("adds package-prefixed tags to existing assets and warns without failing on unknown references", () => {
         const jres = catalogPackage().getJRes();
         jres["assets.horse"] = { id: "assets.horse", data: "", mimeType: "image/png", tags: ["animal"] };
+        jres["assets.saddle"] = { id: "assets.saddle", data: "", mimeType: "image/png" };
         const horse: pxtc.SymbolInfo = {
             kind: pxtc.SymbolKind.EnumMember, qName: "animals.Horse", name: "Horse", namespace: "animals",
             fileName: "animals.ts", parameters: [], retType: "animals",
@@ -146,20 +147,20 @@ describe("library-owned picker catalogs", () => {
             attributes: { callingConvention: 0, paramDefl: {}, enumIdentity: horse.qName }
         };
         const apis: pxtc.ApisInfo = { jres, byQName: { [horse.qName]: horse, [alias.qName]: alias } };
-        const tags = (id?: string) => pxt.sprite.getGridPickerSymbolTags(apis, horse, id);
 
         const warnings: string[] = [];
         const warn = console.warn;
         console.warn = (message: string) => warnings.push(message);
         try {
-            const alpha = ["tameable", "animal", "alpha:mount", "alpha:wild", "?alpha:favorite"];
-            chai.expect(tags("alpha.pickers.icons")).deep.equals(alpha);
-            chai.expect(tags("alpha.pickers.more")).deep.equals(alpha);
-            chai.expect(tags("beta.pickers.icons")).deep.equals(["tameable", "animal", "beta:mount"]);
-            chai.expect(tags()).deep.equals(["tameable", "animal"]);
+            const tags = ["tameable", "animal", "alpha:mount", "alpha:wild", "beta:mount", "?alpha:favorite"];
+            chai.expect(pxt.sprite.getSymbolTags(apis, horse)).deep.equals(tags);
             chai.expect(jres["assets.horse"].tags).deep.equals(["animal"]);
-            chai.expect(pxt.sprite.compileTagFilter("alpha:mount alpha:favorite")(alpha)).equals(true);
-            chai.expect(pxt.sprite.compileTagFilter("mount")(alpha)).equals(false);
+            chai.expect(pxt.sprite.compileTagFilter("alpha:mount alpha:favorite")(tags)).equals(true);
+            chai.expect(pxt.sprite.compileTagFilter("mount")(tags)).equals(false);
+
+            const byId = pxt.sprite.getSymbolTagsById(apis);
+            chai.expect(byId["assets.horse"]).deep.equals(tags);
+            chai.expect(byId["assets.saddle"]).deep.equals(["alpha:gear"]);
             chai.expect(warnings).to.have.length(1);
             chai.expect(warnings[0]).to.include("Missing.Constant");
         } finally {

@@ -230,8 +230,6 @@ declare namespace pxt {
         tabs: GridPickerCategory[];
         groups?: GridPickerCategory[];
         filters?: GridPickerCategory[];
-        /** Extra tags keyed by a qualified symbol name, constant alias, or JRES ID. */
-        assetTags?: Map<string[]>;
     }
 
     interface JRes {
@@ -247,8 +245,10 @@ declare namespace pxt {
         tags?: string[];
         weight?: number;
         gridPickerCatalog?: GridPickerCatalog;
+        /** Extra tags for existing assets, keyed by a qualified symbol name, constant alias, or JRES ID. */
+        assetTags?: Map<string[]>;
         /** Set by the package loader, not by authored JRES. */
-        gridPickerCatalogOwner?: string;
+        assetTagsOwner?: string;
     }
 
     type SnippetOutputType = 'blocks'

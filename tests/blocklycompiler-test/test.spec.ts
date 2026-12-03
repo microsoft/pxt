@@ -617,7 +617,7 @@ describe("blockly compiler", function () {
             }
         });
 
-        it("should decompile a value allowed by another catalog from the same package into the filtered shadow", async () => {
+        it("should decompile a value tagged with assetTags into the filtered shadow", async () => {
             const { result } = await decompilePickerSource("pickerTest.useFeatured(PickerAnimal.Cow)");
             chai.assert.isTrue(result.success, JSON.stringify(result.diagnostics));
             const xml = Blockly.utils.xml.textToDom(result.outfiles[pxt.MAIN_BLOCKS]);

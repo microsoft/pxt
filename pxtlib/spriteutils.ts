@@ -473,43 +473,33 @@ namespace pxt.sprite {
 
     export function getSymbolTags(apis: pxtc.ApisInfo, symbol?: pxtc.SymbolInfo): string[] {
         if (!symbol) return [];
+        const resource = getSymbolResource(apis, symbol);
+        const assetTags = getAssetTags(apis);
         return parseTags([
             ...parseTags(symbol.attributes.tags),
-            ...parseTags(getSymbolResource(apis, symbol)?.tags)
+            ...parseTags(resource?.tags),
+            ...(assetTags.get(symbol.qName) || []),
+            ...(assetTags.get(resource?.id) || [])
         ]);
     }
 
-    type GridPickerAssetTags = globalThis.Map<string, string[]>;
-    const gridPickerAssetTags = new WeakMap<pxtc.ApisInfo, globalThis.Map<string, GridPickerAssetTags>>();
+    const assetTagsCache = new WeakMap<pxtc.ApisInfo, globalThis.Map<string, string[]>>();
 
     /**
-     * Adds the tags declared by the package that supplies the catalog, without changing the
-     * symbol or its JRES entry. Other catalogs and asset galleries still see the original tags.
+     * Collects the extra tags packages declare with JRES assetTags. Each tag gets the declaring
+     * package's name as a prefix, so packages can't change the tags other filters rely on.
      */
-    export function getGridPickerSymbolTags(apis: pxtc.ApisInfo, symbol: pxtc.SymbolInfo, catalogId?: string): string[] {
-        const tags = getSymbolTags(apis, symbol);
-        const owner = catalogId && apis.jres?.[catalogId]?.gridPickerCatalogOwner;
-        if (!owner || !symbol) return tags;
+    function getAssetTags(apis: pxtc.ApisInfo): globalThis.Map<string, string[]> {
+        let result = assetTagsCache.get(apis);
+        if (result) return result;
+        assetTagsCache.set(apis, result = new Map());
 
-        let byOwner = gridPickerAssetTags.get(apis);
-        if (!byOwner) gridPickerAssetTags.set(apis, byOwner = new Map());
-        let assetTags = byOwner.get(owner);
-        if (!assetTags) byOwner.set(owner, assetTags = collectGridPickerAssetTags(apis, owner));
-        if (!assetTags.size) return tags;
-
-        const symbolTags = assetTags.get(symbol.qName);
-        const resourceTags = assetTags.get(getSymbolResource(apis, symbol)?.id);
-        return symbolTags || resourceTags ? parseTags([...tags, ...(symbolTags || []), ...(resourceTags || [])]) : tags;
-    }
-
-    function collectGridPickerAssetTags(apis: pxtc.ApisInfo, owner: string): GridPickerAssetTags {
-        const result = new Map<string, string[]>();
-        for (const catalog of Object.values(apis.jres || {})) {
-            if (catalog.gridPickerCatalogOwner !== owner) continue;
-            const entries = catalog.gridPickerCatalog?.assetTags;
+        for (const entry of Object.values(apis.jres || {})) {
+            const entries = entry.assetTags;
             if (entries === undefined) continue;
-            if (!entries || typeof entries !== "object" || Array.isArray(entries) || /[!?:\s]/.test(owner)) {
-                pxt.warn(`Grid picker catalog "${catalog.id}": invalid assetTags or package name.`);
+            const owner = entry.assetTagsOwner;
+            if (!owner || /[!?:\s]/.test(owner) || !entries || typeof entries !== "object" || Array.isArray(entries)) {
+                pxt.warn(`JRES "${entry.id}": invalid assetTags or package name.`);
                 continue;
             }
 
@@ -520,18 +510,18 @@ namespace pxt.sprite {
                     ? (Object.prototype.hasOwnProperty.call(apis.byQName, identity) ? apis.byQName[identity]?.qName : undefined)
                     : symbol?.qName || (Object.prototype.hasOwnProperty.call(apis.jres, reference) ? reference : undefined);
                 if (!target) {
-                    pxt.warn(`Grid picker catalog "${catalog.id}": assetTags references unknown asset or constant "${reference}".`);
+                    pxt.warn(`JRES "${entry.id}": assetTags references unknown asset or constant "${reference}".`);
                     continue;
                 }
                 if (!Array.isArray(values) || !values.every(tag => typeof tag === "string")) {
-                    pxt.warn(`Grid picker catalog "${catalog.id}": expected a list of tags for "${reference}".`);
+                    pxt.warn(`JRES "${entry.id}": expected a list of tags for "${reference}".`);
                     continue;
                 }
 
                 const extraTags: string[] = [];
                 for (const tag of parseTags(values)) {
                     if (!/^\??[^!?:\s]+$/.test(tag)) {
-                        pxt.warn(`Grid picker catalog "${catalog.id}": invalid asset tag "${tag}" for "${reference}".`);
+                        pxt.warn(`JRES "${entry.id}": invalid asset tag "${tag}" for "${reference}".`);
                         continue;
                     }
                     // The optional marker must stay before the prefix for the shared tag filter.
@@ -555,6 +545,8 @@ namespace pxt.sprite {
                 if (id) result[id] = parseTags([...(result[id] || []), ...tags]);
             }
         }
+        // Gallery assets don't always have a symbol, so add tags declared directly on a JRES ID too.
+        getAssetTags(apis).forEach((tags, id) => result[id] = parseTags([...(result[id] || []), ...tags]));
         return result;
     }
 

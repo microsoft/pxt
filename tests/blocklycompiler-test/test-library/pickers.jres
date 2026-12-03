@@ -4,12 +4,8 @@
         "mimeType": "application/x-makecode-grid-picker"
     },
     "tags": {
-        "gridPickerCatalog": {
-            "name": "Tagged animals",
-            "assetTags": {
-                "PICKER_COW": ["featured"]
-            },
-            "tabs": [{ "id": "all", "name": "All", "flat": true }]
+        "assetTags": {
+            "PICKER_COW": ["featured"]
         }
     },
     "animals": {

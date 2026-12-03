@@ -1514,7 +1514,8 @@ namespace pxt {
                 tags: v.tags,
                 weight: v.weight,
                 gridPickerCatalog: v.gridPickerCatalog,
-                gridPickerCatalogOwner: v.gridPickerCatalog ? packageName : undefined
+                assetTags: v.assetTags,
+                assetTagsOwner: v.assetTags ? packageName : undefined
             }
         }
 
