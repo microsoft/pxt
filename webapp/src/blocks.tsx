@@ -2405,7 +2405,7 @@ export class Editor extends toolboxeditor.ToolboxEditor {
         this.currentFlyoutKey = flyoutName;
         const flyout = this.editor.getFlyout();
         const overrides = xmlList.filter(block => block?.getAttribute("data-isBlockConfigOverride") === "true");
-        flyout.show(pxtblockly.filterOverriddenToolboxParents(xmlList, overrides));
+        flyout.show(overrides.length ? xmlList.filter(block => !isShownByBlockConfig(block, overrides)) : xmlList);
         flyout.scrollToStart();
     }
 
@@ -2511,7 +2511,6 @@ export class Editor extends toolboxeditor.ToolboxEditor {
                         const mutatedBlocks: Element[] = [];
                         mutationValues.forEach(mutation => {
                             const mutatedBlock = blockXml.cloneNode(true) as HTMLElement;
-                            pxtblockly.copyToolboxParentInputInfo(blockXml, mutatedBlock);
                             pxtblockly.mutateToolboxBlock(mutatedBlock, fn.attributes.mutate, mutation);
                             mutatedBlocks.push(mutatedBlock);
                         });
@@ -3174,4 +3173,16 @@ function getBlockConfigXml(block: toolbox.BlockDefinition, blockConfig: pxt.tuto
         return xml;
     }
     return undefined;
+}
+
+function isShownByBlockConfig(block: Element, overrides: Element[]) {
+    const childType = block?.getAttribute("data-toolboxParentChild");
+    if (!childType) return false;
+
+    const inputName = block.getAttribute("data-toolboxParentInput");
+    const selector = `[type="${block.getAttribute("type")}"] > value[name="${inputName}"] > [type="${childType}"]`;
+    return overrides.some(override => Array.from(override.querySelectorAll(selector)).some(child =>
+        // Decompiled configs keep the default shadow next to the real block, so only count the shadow when it's alone
+        child.localName === "block" || !Array.from(child.parentElement.children).some(sibling => sibling.localName === "block")
+    ));
 }
