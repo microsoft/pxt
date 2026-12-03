@@ -66,80 +66,11 @@ describe("local native build files", () => {
         await build.buildHexAsync(buildEngine, undefined, extensionInfo("first", {}), false);
         await build.buildHexAsync(buildEngine, undefined, extensionInfo("empty", { "/sdkconfig.defaults": "" }), false);
         chai.expect(fs.readFileSync(path.join(directory, "sdkconfig.defaults"), "utf8")).equals("");
-        await build.buildHexAsync(buildEngine, undefined, extensionInfo("missing", {}), false);
-        chai.expect(fs.existsSync(path.join(directory, "sdkconfig.defaults"))).equals(false);
-        chai.expect(updates).equals(3);
-        chai.expect(builds).equals(3);
+        chai.expect(updates).equals(2);
+        chai.expect(builds).equals(2);
     });
 
-    it("removes previously generated build files before the next build", async () => {
-        const buildEngine = engine();
-        const generatedFiles = {
-            "/package.json": "{}",
-            "/Makefile": "# make",
-            "/Makefile.inc": "# sources",
-            "/fragments/options.mk": "# options",
-            "/CMakeLists.txt": "# cmake"
-        };
-        await build.buildHexAsync(buildEngine, undefined, extensionInfo("first", generatedFiles), false);
-        fs.writeFileSync(path.join(directory, "other.mk"), "# engine file");
-        buildEngine.buildAsync = async () => {
-            for (const filename of Object.keys(generatedFiles).filter(name => name != "/package.json"))
-                chai.expect(fs.existsSync(path.join(directory, filename.slice(1))), filename).equals(false);
-            chai.expect(fs.readFileSync(path.join(directory, "other.mk"), "utf8")).equals("# engine file");
-        };
-        await build.buildHexAsync(buildEngine, undefined, extensionInfo("second", { "/package.json": "{}" }), false);
-    });
-
-    it("updates build-file tracking even when compilation fails", async () => {
-        const buildEngine = engine();
-        buildEngine.buildAsync = async () => { throw new Error("Build failed"); };
-        let error: Error;
-        try {
-            await build.buildHexAsync(buildEngine, undefined, extensionInfo("first", {
-                "/package.json": "{}", "/feature.mk": "# feature"
-            }), false);
-        } catch (e) {
-            error = e;
-        }
-        chai.expect(error && error.message).equals("Build failed");
-        buildEngine.buildAsync = async () => {
-            chai.expect(fs.existsSync(path.join(directory, "feature.mk"))).equals(false);
-        };
-        await build.buildHexAsync(buildEngine, undefined, extensionInfo("second", { "/package.json": "{}" }), false);
-    });
-
-    it("retains build-file tracking when writing an incoming file fails", async () => {
-        const buildEngine = engine();
-        await build.buildHexAsync(buildEngine, undefined, extensionInfo("first", {
-            "/package.json": "{}", "/old.mk": "# previous"
-        }), false);
-        fs.writeFileSync(path.join(directory, "blocked"), "# existing file");
-        fs.writeFileSync(path.join(directory, "other.mk"), "# engine file");
-        let error: NodeJS.ErrnoException;
-        try {
-            await build.buildHexAsync(buildEngine, undefined, extensionInfo("partial", {
-                "/package.json": "{}", "/feature.mk": "# feature", "/blocked/later.txt": "// later file"
-            }), false);
-        } catch (e) {
-            error = e;
-        }
-        chai.expect(error && error.code).oneOf(["ENOTDIR", "ENOENT"]);
-        chai.expect(fs.existsSync(path.join(directory, "feature.mk"))).equals(true);
-        const cache = JSON.parse(fs.readFileSync(path.join(directory, "buildcache.json"), "utf8"));
-        chai.expect(cache.sha).equals("");
-        chai.expect(cache.generatedBuildFiles).includes("/old.mk");
-        chai.expect(cache.generatedBuildFiles).includes("/feature.mk");
-        buildEngine.buildAsync = async () => {
-            chai.expect(fs.existsSync(path.join(directory, "feature.mk"))).equals(false);
-            chai.expect(fs.readFileSync(path.join(directory, "other.mk"), "utf8")).equals("# engine file");
-        };
-        await build.buildHexAsync(buildEngine, undefined, extensionInfo("next", { "/package.json": "{}" }), false);
-        chai.expect(JSON.parse(fs.readFileSync(path.join(directory, "buildcache.json"), "utf8")).generatedBuildFiles)
-            .deep.equals([]);
-    });
-
-    it("rejects untracked build directories before cache hits or forced builds without altering their files", async () => {
+    it("reuses existing build directories and legacy caches without a build-file manifest", async () => {
         for (const [index, sha] of [undefined, "old", "new"].entries()) {
             for (const force of [false, true]) {
                 const buildEngine = engine();
@@ -149,20 +80,15 @@ describe("local native build files", () => {
                     fs.writeFileSync(path.join(buildEngine.buildPath, "buildcache.json"), JSON.stringify({
                         sha, modSha: pxt.Util.sha256("{}")
                     }));
-                const filenames = ["Makefile", "Makefile.inc", "CMakeLists.txt", "removed-library.mk"];
+                const filenames = ["Makefile", "engine.mk"];
                 for (const filename of filenames)
                     fs.writeFileSync(path.join(buildEngine.buildPath, filename), "# previous file");
-                buildEngine.buildAsync = async () => { throw new Error("Untracked directory was used"); };
-                let error: Error;
-                try {
-                    await build.buildHexAsync(
-                        buildEngine, undefined, extensionInfo("new", { "/package.json": "{}" }), force
-                    );
-                } catch (e) {
-                    error = e;
-                }
-                chai.expect(error && error.message).contains("has no generated-file tracking");
-                chai.expect(error.message).contains(buildEngine.buildPath);
+                let builds = 0;
+                buildEngine.buildAsync = async () => { builds++; };
+                await build.buildHexAsync(
+                    buildEngine, undefined, extensionInfo("new", { "/package.json": "{}" }), force
+                );
+                chai.expect(builds).equals(sha == "new" && !force ? 0 : 1);
                 for (const filename of filenames)
                     chai.expect(fs.readFileSync(path.join(buildEngine.buildPath, filename), "utf8"))
                         .equals("# previous file");

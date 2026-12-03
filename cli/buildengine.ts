@@ -37,7 +37,6 @@ export interface TargetRuntime {
 interface BuildCache {
     sha?: string;
     modSha?: string | null;
-    generatedBuildFiles?: string[];
 }
 
 function noopAsync() { return Promise.resolve() }
@@ -259,10 +258,6 @@ export function buildHexAsync(buildEngine: BuildEngine, mainPkg: pxt.MainPackage
     if (fs.existsSync(buildCachePath)) {
         buildCache = nodeutil.readJson(buildCachePath)
     }
-    // Agent Note: check tracking before SHA hits; old directories may still contain request-supplied scripts.
-    if (!Array.isArray(buildCache.generatedBuildFiles) &&
-        fs.existsSync(buildEngine.buildPath) && fs.readdirSync(buildEngine.buildPath).length)
-        U.userError(`Native build directory ${buildEngine.buildPath} has no generated-file tracking. Delete that generated build directory and rebuild.`);
 
     if (!forceBuild && (buildCache.sha == extInfo.sha && !process.env["PXT_RUNTIME_DEV"])) {
         pxt.debug("Skipping C++ build.")
@@ -274,28 +269,7 @@ export function buildHexAsync(buildEngine: BuildEngine, mainPkg: pxt.MainPackage
     let allFiles = U.clone(extInfo.generatedFiles)
     U.jsonCopyFrom(allFiles, extInfo.extensionFiles)
 
-    const saveCache = () => nodeutil.writeFileSync(buildCachePath, JSON.stringify(buildCache, null, 4) + "\n")
-    const isBuildFile = (filename: string): boolean =>
-        filename == "/Makefile.inc" || pxt.packageUtils.isBuildFile(filename.slice(1));
-    const previousBuildFiles = buildCache.generatedBuildFiles || [];
-
-    const incomingBuildFiles = Object.keys(allFiles).filter(isBuildFile);
     let writeFiles = () => {
-        buildCache.sha = ""
-        // Keep both lists until every write succeeds, so a later build can clean up partial output.
-        buildCache.generatedBuildFiles = U.unique(previousBuildFiles.concat(incomingBuildFiles), filename => filename);
-        saveCache();
-        for (const filename of previousBuildFiles) {
-            if (!isBuildFile(filename) || Object.prototype.hasOwnProperty.call(allFiles, filename)) continue;
-            const resolved = path.resolve(buildEngine.buildPath + filename);
-            const relative = path.relative(path.resolve(buildEngine.buildPath), resolved);
-            if (relative == ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative))
-                U.userError("Invalid cached build file: " + filename);
-            if (fs.existsSync(resolved)) {
-                pxt.log("removing stale " + filename)
-                fs.unlinkSync(resolved);
-            }
-        }
         for (let f of nodeutil.allFiles(buildEngine.buildPath + "/" + buildEngine.appPath, { maxDepth: 8, allowMissing: true })) {
             let bn = f.slice(buildEngine.buildPath.length)
             bn = bn.replace(/\\/g, "/").replace(/^\//, "/")
@@ -314,13 +288,13 @@ export function buildHexAsync(buildEngine: BuildEngine, mainPkg: pxt.MainPackage
             if (existing !== v)
                 nodeutil.writeFileSync(fn, v)
         })
-        buildCache.generatedBuildFiles = incomingBuildFiles;
-        saveCache();
     }
 
     tasks = tasks
         .then(buildEngine.prepBuildDirAsync)
         .then(writeFiles)
+
+    let saveCache = () => fs.writeFileSync(buildCachePath, JSON.stringify(buildCache, null, 4) + "\n")
 
     const moduleConfig = extInfo.generatedFiles["/" + buildEngine.moduleConfig]
     const modSha = moduleConfig == null ? null : U.sha256(moduleConfig)
