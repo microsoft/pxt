@@ -1515,7 +1515,8 @@ namespace pxt {
                 weight: v.weight,
                 gridPickerCatalog: v.gridPickerCatalog,
                 assetTags: v.assetTags,
-                assetTagsOwner: v.assetTags ? packageName : undefined
+                symbolAttributes: v.symbolAttributes,
+                packageName: v.assetTags || v.symbolAttributes ? packageName : undefined
             }
         }
 
