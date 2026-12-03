@@ -85,6 +85,7 @@ declare namespace pxt {
         skipLocalization?: boolean;
         snippetBuilders?: SnippetConfig[];
         experimentalHw?: boolean;
+        hideHwVariantCard?: boolean; // variant can still be picked via targetconfig hardwareOptions, but its own card is hidden
         requiredCategories?: string[]; // ensure that those block categories are visible
         supportedTargets?: string[]; // a hint about targets in which this extension is supported
         firmwareUrl?: string; // link to documentation page about upgrading firmware
