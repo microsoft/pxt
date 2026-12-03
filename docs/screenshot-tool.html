@@ -48,15 +48,6 @@
         <script>
             const vsBase = 'https://microsoft.github.io/monaco-editor/node_modules/monaco-editor/min/vs';
 
-            window.MonacoEnvironment = {
-                getWorkerUrl: function () {
-                    return `data:text/javascript;charset=utf-8,${encodeURIComponent(`
-                        self.MonacoEnvironment = { baseUrl: '${vsBase}/' };
-                        importScripts('${vsBase}/base/worker/workerMain.js');
-                    `)}`;
-                }
-            };
-
             require.config({
                 paths: { vs: vsBase }
             });
