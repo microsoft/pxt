@@ -2928,7 +2928,7 @@ async function buildTargetCoreAsync(options: BuildTargetOptions = {}) {
     // reload the app target with the bundled packages before caching tutorial used blocks
     pxt.setAppTarget(cfg)
     pxt.reloadAppTargetVariant()
-    if (pxt.appTarget.cacheusedblocksdirs && !options.quick) cfg.tutorialInfo = await internalCacheUsedBlocksAsync();
+    if (pxt.appTarget.cacheusedblocksdirs && !options.quick) cfg.tutorialInfo = await internalCacheUsedBlocksAsync(skipNativeBuild);
 
     // Trim redundant API info from packages
     const coreInfo = builtInfo[corepkg];
@@ -6870,7 +6870,7 @@ function cacheUsedBlocksAsync() {
         })
 }
 
-function internalCacheUsedBlocksAsync(): Promise<Map<pxt.BuiltTutorialInfo>> {
+function internalCacheUsedBlocksAsync(skipNativeBuild = false): Promise<Map<pxt.BuiltTutorialInfo>> {
     pxt.github.forceProxy = true; // avoid throttling in CI machines
     const mdPaths: string[] = [];
     const mdRegex = /\.md$/;
@@ -6923,7 +6923,13 @@ function internalCacheUsedBlocksAsync(): Promise<Map<pxt.BuiltTutorialInfo>> {
         host.cache = cache;
         const pkg = new pxt.MainPackage(host);
         return pkg.installAllAsync()
-            .then(() => pkg.getCompileOptionsAsync().then(opts => {
+            .then(() => {
+                const target = pkg.getTargetOptions();
+                if (skipNativeBuild)
+                    target.isNative = false;
+                return pkg.getCompileOptionsAsync(target);
+            })
+            .then(opts => {
                 opts.ast = true;
                 // convert python to ts
                 let sourceTexts = []
@@ -6972,7 +6978,7 @@ function internalCacheUsedBlocksAsync(): Promise<Map<pxt.BuiltTutorialInfo>> {
                 } catch {
                     pxt.log(`error decompiling ${info.path}`)
                 }
-            }))
+            })
             .catch((err) => pxt.log(err));
     }).then(() => {
         pxt.log("cached tutorial used blocks");

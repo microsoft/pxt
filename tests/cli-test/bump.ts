@@ -520,6 +520,7 @@ describe("target bundle preparation", () => {
         const previousVariant = pxt.appTargetVariant;
         const previousGetHexInfo = pxt.hexloader.getHexInfoAsync;
         let cloudCalls = 0;
+        let tutorialCacheCalls = 0;
         const bundle: pxt.Map<pxt.Map<string>> = {
             core: {
                 "pxt.json": JSON.stringify({
@@ -537,6 +538,7 @@ describe("target bundle preparation", () => {
             id: "test", name: "Test", corepkg: "core", bundleddirs: ["libs/core", "libs/support"], bundledpkgs: {},
             compile: { isNative: false, hasHex: true, switches: {} },
             compileService: { serviceId: "test", gittag: "v1", buildEngine: "dockermake" },
+            cacheusedblocksdirs: ["tutorials"],
             appTheme: {}, blocksprj: undefined, tsprj: undefined, versions: { target: "1.0.0" }
         };
         if (bypassNative) target.simulator = { dynamicBoardDefinition: true };
@@ -578,18 +580,20 @@ describe("target bundle preparation", () => {
                 pkg: Pick<pxt.MainPackage, "filesToBePublishedAsync">, directory: string
             ) => Promise<void>) => {
                 for (const id of ["core", "support"]) {
-                    let published = false;
                     await callback({
                         filesToBePublishedAsync: async (allowPrivate, external, includeBuildFiles, allowMissingGeneratedFiles) => {
-                            published = true;
                             chai.expect(includeBuildFiles).equals(true);
                             chai.expect(allowMissingGeneratedFiles).equals(bundle.core["shims.d.ts"] == null);
                             chai.expect(pxt.getUnpatchedAppTarget().bundledpkgs).deep.equals({});
                             return bundle[id];
                         }
                     }, "libs/" + id);
-                    if (bypassNative && !published) throw stop;
                 }
+            },
+            internalCacheUsedBlocksAsync: async (skipNativeBuild: boolean) => {
+                tutorialCacheCalls++;
+                chai.expect(skipNativeBuild).equals(bypassNative);
+                throw stop;
             },
             testForBuildTargetAsync: async (useNative: boolean, _sha: string, skipNativeBuild: boolean) => {
                 chai.expect(useNative).equals(true);
@@ -667,12 +671,62 @@ describe("target bundle preparation", () => {
         }
         chai.expect(error).equals(stop);
         chai.expect(cloudCalls).equals(bypassNative ? 0 : 1);
+        chai.expect(tutorialCacheCalls).equals(bypassNative ? 1 : 0);
     };
 
     for (const entry of ["buildtarget", "githubactions"]) {
         it(`refreshes bundled libraries before cloud native compilation during ${entry}`, () => buildTargetWithCloud(entry));
-        it(`bypasses native compilation and HEX cache generation during ${entry} only when requested`,
+        it(`bypasses native compilation and HEX cache generation during ${entry}, including tutorial caching`,
             () => buildTargetWithCloud(entry, true));
+    }
+
+    for (const language of ["typescript", "python"]) {
+        for (const skipNativeBuild of [false, true]) {
+            it(`caches ${language} tutorial blocks with native builds ${skipNativeBuild ? "disabled" : "enabled"}`, async () => {
+                const targets: boolean[] = [];
+                const command: (skipNativeBuild?: boolean) => Promise<pxt.Map<pxt.BuiltTutorialInfo>> =
+                    commandScript("internalCacheUsedBlocksAsync").runInNewContext({
+                        U: pxt.Util, path,
+                        pxt: {
+                            ...pxt,
+                            appTarget: { cacheusedblocksdirs: ["tutorials"] },
+                            github: {},
+                            log: () => {},
+                            tutorial: { parseTutorial: () => ({ language, code: ["test()"] }) },
+                            gallery: { parsePackagesFromMarkdown: () => ({}) },
+                            BrowserUtils: { getTutorialCodeHash: () => "hash" },
+                            py: { py2ts: () => ({ outfiles: { "snippet_0.ts": "namespace tutorial {\ntest()\n}" } }) },
+                            MainPackage: class {
+                                async installAllAsync(): Promise<void> {}
+                                getTargetOptions(): pxtc.CompileTarget {
+                                    return { isNative: true, hasHex: true, switches: {} };
+                                }
+                                async getCompileOptionsAsync(target = this.getTargetOptions()): Promise<pxtc.CompileOptions> {
+                                    targets.push(target.isNative);
+                                    return { target, sourceFiles: [], fileSystem: {} };
+                                }
+                            }
+                        },
+                        pxtc: {
+                            compile: () => ({ ast: {} }),
+                            getApiInfo: () => ({ byQName: {} }),
+                            getTSProgram: () => ({}),
+                            decompileSnippets: () => ['<block type="test_block"></block>']
+                        },
+                        nodeutil: {
+                            targetDir: ".",
+                            allFiles: () => ["docs/tutorials/example.md"],
+                            resolveMd: () => "# Example"
+                        },
+                        SnippetHost: class {},
+                        readBlocksprjConfig: () => ({}),
+                        mergeCorePackage: () => ({})
+                    });
+                const result = await command(skipNativeBuild ? true : undefined);
+                chai.expect(targets).deep.equals([!skipNativeBuild]);
+                chai.expect(result.hash.usedBlocks).deep.equals({ test_block: 1 });
+            });
+        }
     }
 
     it("still reports compiler failures when native builds and API caching are disabled", async () => {
