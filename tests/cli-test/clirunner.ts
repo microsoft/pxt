@@ -15,6 +15,7 @@ import * as localrepos from "../../cli/localrepos";
 
 import * as nodeutil from "../../cli/nodeutil";
 import "./bump";
+import "./buildengine";
 
 function extensionTestTarget(): pxt.TargetBundle {
     return {
@@ -59,14 +60,16 @@ interface ExtensionInfoRequest {
     variant: string;
     versions: { target: string; [key: string]: string };
     compileSwitches?: pxtc.CompileSwitches;
+    rootBundleId?: string;
 }
 
 function createExtensionRequest(
     files: pxt.Map<string>,
     target: pxt.TargetBundle,
-    variant: string
+    variant: string,
+    rootBundleId?: string
 ): ExtensionInfoRequest {
-    return JSON.parse(pxt.cpp.createExtensionInfoRequest(files, target, variant)) as ExtensionInfoRequest;
+    return JSON.parse(pxt.cpp.createExtensionInfoRequest(files, target, variant, rootBundleId)) as ExtensionInfoRequest;
 }
 
 describe("backend extension info", () => {
@@ -129,6 +132,21 @@ describe("backend extension info", () => {
         const prepared = backend.cpp.getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches);
         chai.expect(prepared.shimsDTS).equals(result.shimsDTS);
         chai.expect(prepared.generatedFiles["/pxtapp/pxtconfig.h"]).equals(result.generatedFiles["/pxtapp/pxtconfig.h"]);
+        config.files.push("Makefile");
+        files["pxt.json"] = JSON.stringify(config);
+        files["Makefile"] = "# request copy";
+        target.bundledpkgs["project---library"] = { "Makefile": "# bundled makefile" };
+        const libraryRequest = JSON.parse(backend.cpp.createExtensionInfoRequest(
+            files, target, "codal", "project---library"
+        )) as ExtensionInfoRequest;
+        const library = backend.cpp.getExtensionInfo(
+            libraryRequest.files, target, libraryRequest.variant, host,
+            libraryRequest.compileSwitches, libraryRequest.rootBundleId
+        );
+        chai.expect(libraryRequest.rootBundleId).equals("project---library");
+        chai.expect(libraryRequest.files["Makefile"]).equals(undefined);
+        chai.expect(library.extensionFiles["/pxtapp/project/main.cpp"]).equals(files["main.cpp"]);
+        chai.expect(library.generatedFiles["/Makefile"]).equals("# bundled makefile");
         chai.expect(backend.docs.normalizeStaticMarkdown("text")).equals("text");
     });
 });
@@ -469,9 +487,9 @@ ${member}
         target.compile.utf8 = false;
         target.variants = { disabled: extensionTestTarget() };
         const enabled = pxt.cpp.getExtensionInfo(files, target, undefined, host);
-        chai.expect(enabled.extensionFiles["/pxtapp/project/main.cpp"]).equals("// enabled");
-        chai.expect(enabled.extensionFiles["/pxtapp/project/test.cpp"]).equals("// tests");
-        chai.expect(enabled.extensionFiles["/pxtapp/project/excluded.cpp"]).equals(undefined);
+        chai.expect(enabled.extensionFiles["/pxtapp/this/main.cpp"]).equals("// enabled");
+        chai.expect(enabled.extensionFiles["/pxtapp/this/test.cpp"]).equals("// tests");
+        chai.expect(enabled.extensionFiles["/pxtapp/this/excluded.cpp"]).equals(undefined);
         chai.expect(enabled.extensionFiles["/pxtapp/native/native.cpp"]).equals("// native");
         chai.expect(enabled.generatedFiles["/pxtapp/pxtconfig.h"]).contains("PXT_UTF8");
         const disabled = pxt.cpp.getExtensionInfo(files, target, "disabled", host);
@@ -522,7 +540,7 @@ ${member}
         chai.expect(result.extensionFiles["/pxtapp/hw/hw.cpp"]).equals("// hardware");
         chai.expect(result.extensionFiles["/pxtapp/test/test.cpp"]).equals("// test");
         chai.expect(result.extensionFiles["/pxtapp/native/native.cpp"]).equals("// native");
-        chai.expect(result.extensionFiles["/pxtapp/project/main.cpp"]).equals("// project");
+        chai.expect(result.extensionFiles["/pxtapp/this/main.cpp"]).equals("// project");
         chai.expect(pxt.cpp.getExtensionInfo(files, target, undefined, host)).deep.equals(result);
         files["pxt_modules/hw---stm32f401/hw.cpp"] = "// changed hardware";
         const changed = pxt.cpp.getExtensionInfo(files, target, undefined, host);
@@ -619,7 +637,7 @@ ${member}
         target.variants = { disabled: extensionTestTarget() };
         const enabled = pxt.cpp.getExtensionInfo(files, target, undefined, host);
         chai.expect(enabled.functions.map(fn => fn.name)).deep.equals(["test::run"]);
-        chai.expect(enabled.extensionFiles["/pxtapp/project/main.cpp"]).equals("// project");
+        chai.expect(enabled.extensionFiles["/pxtapp/this/main.cpp"]).equals("// project");
         const disabled = pxt.cpp.getExtensionInfo(files, target, "disabled", host);
         chai.expect(disabled.disabledDeps).equals("hw---board, this");
         chai.expect(disabled.functions).deep.equals([]);
@@ -629,11 +647,12 @@ ${member}
         const target = extensionTestTarget();
         const bundledFiles: pxt.Map<string> = {
             "pxt.json": JSON.stringify({
-                name: "core", files: ["core.cpp", "Makefile", "sdkconfig.defaults", "CMakeLists.txt"],
+                name: "core", files: ["core.cpp", "Makefile", "certs.mk", "sdkconfig.defaults", "CMakeLists.txt"],
                 dependencies: { support: "*" }
             }),
             "core.cpp": "// bundled source",
-            "Makefile": "# bundled make",
+            "Makefile": "# bundled make\ninclude certs.mk",
+            "certs.mk": "# bundled certs",
             "sdkconfig.defaults": "CONFIG_BUNDLED=y",
             "CMakeLists.txt": "# bundled cmake"
         };
@@ -651,13 +670,16 @@ ${member}
                 files[`pxt_modules/${id}/${name}`] = target.bundledpkgs[id][name];
         }
         const request = createExtensionRequest(files, target, undefined);
-        for (const name of ["Makefile", "sdkconfig.defaults", "CMakeLists.txt"])
+        for (const name of ["Makefile", "certs.mk", "sdkconfig.defaults", "CMakeLists.txt"])
             chai.expect(request.files["pxt_modules/core/" + name]).equals(undefined);
+        chai.expect((JSON.parse(request.files["pxt_modules/core/pxt.json"]) as pxt.PackageConfig).files)
+            .deep.equals(["core.cpp", "Makefile", "certs.mk", "sdkconfig.defaults", "CMakeLists.txt"]);
         request.files["pxt_modules/core/core.cpp"] = "// supplied override";
         request.files["pxt_modules/core/Makefile"] = "# supplied override";
+        request.files["pxt_modules/core/certs.mk"] = "# supplied override";
         const original = JSON.stringify({ files: request.files, target });
         const result = pxt.cpp.getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches);
-        for (const name of ["Makefile", "sdkconfig.defaults", "CMakeLists.txt"])
+        for (const name of ["Makefile", "certs.mk", "sdkconfig.defaults", "CMakeLists.txt"])
             chai.expect(result.generatedFiles["/" + name]).equals(bundledFiles[name]);
         chai.expect(result.extensionFiles["/pxtapp/core/core.cpp"]).equals("// supplied override");
         chai.expect(result.extensionFiles["/pxtapp/support/support.cpp"]).equals("// bundled support");
@@ -669,15 +691,468 @@ ${member}
         chai.expect(changed.sha).not.equals(result.sha);
     });
 
-    it("does not reuse stale or caller-mutated results for changed native inputs", () => {
+    it("restores only configured build files whose dependency conditions are satisfied", () => {
+        const target = extensionTestTarget();
+        target.platformid = "testboard";
+        const buildFiles = ["Makefile", "feature.mk", "default.mk", "sdkconfig.defaults", "CMakeLists.txt"];
+        target.bundledpkgs.core = {
+            "pxt.json": JSON.stringify({
+                name: "core", files: buildFiles, testFiles: ["test-only.mk"],
+                dependencies: {}, cppDependencies: { native: "*" },
+                fileDependencies: {
+                    "Makefile": "!feature",
+                    "feature.mk": "feature && !native",
+                    "default.mk": "!feature",
+                    "sdkconfig.defaults": "!feature",
+                    "CMakeLists.txt": "target:testboard && !feature"
+                }
+            }),
+            "unlisted.mk": "# unlisted",
+            "test-only.mk": "# dependency test"
+        };
+        for (const filename of buildFiles)
+            target.bundledpkgs.core[filename] = "# bundled " + filename;
+        const files: pxt.Map<string> = {
+            "pxt_modules/feature/pxt.json": JSON.stringify({
+                name: "feature", files: ["feature.ts"], dependencies: {}
+            }),
+            "pxt_modules/feature/feature.ts": "// script-only dependency",
+            "pxt_modules/native/pxt.json": JSON.stringify({
+                name: "native", files: ["native.c"], dependencies: {}
+            }),
+            "pxt_modules/native/native.c": "// C++-only dependency"
+        };
+        for (const filename of Object.keys(target.bundledpkgs.core))
+            files["pxt_modules/core/" + filename] = target.bundledpkgs.core[filename];
+        for (const hasFeature of [false, true]) {
+            const dependencies: pxt.Map<string> = { core: "*" };
+            if (hasFeature) dependencies.feature = "*";
+            files["pxt.json"] = JSON.stringify({ name: "this", files: [], dependencies });
+            const request = createExtensionRequest(files, target, undefined);
+            const selected = buildFiles.filter(filename => hasFeature == (filename == "feature.mk"));
+            const config = JSON.parse(request.files["pxt_modules/core/pxt.json"]) as pxt.PackageConfig;
+            chai.expect(config.files).deep.equals(selected);
+            chai.expect(request.files["pxt_modules/feature/pxt.json"]).equals(undefined);
+            for (const filename of buildFiles)
+                chai.expect(request.files["pxt_modules/core/" + filename]).equals(undefined);
+            for (const input of [files, request.files]) {
+                const result = pxt.cpp.getExtensionInfo(input, target, request.variant, host);
+                for (const filename of buildFiles.concat("unlisted.mk", "test-only.mk")) {
+                    chai.expect(result.generatedFiles["/" + filename], filename).equals(
+                        selected.indexOf(filename) >= 0 ? target.bundledpkgs.core[filename] : undefined
+                    );
+                }
+            }
+        }
+    });
+
+    it("prefers explicit bundle versions over wildcards regardless of traversal order", () => {
+        for (const [field, wrapper] of [
+            ["dependencies", "aWrapper"], ["dependencies", "zWrapper"],
+            ["cppDependencies", "aWrapper"], ["cppDependencies", "zWrapper"]
+        ]) {
+            const target = extensionTestTarget();
+            const files: pxt.Map<string> = {
+                "pxt.json": JSON.stringify({
+                    name: "project", dependencies: {}, files: [],
+                    [field]: { [wrapper]: "*", core: "embed:core---board" }
+                }),
+                [`pxt_modules/${wrapper}/pxt.json`]: JSON.stringify({
+                    name: wrapper, dependencies: { core: "*" }, files: []
+                }),
+                "pxt_modules/core/pxt.json": JSON.stringify({
+                    name: "core", dependencies: {}, files: ["native.c", "Makefile", "part.mk"]
+                }),
+                "pxt_modules/core/native.c": "// native"
+            };
+            for (const id of ["core", "core---board"]) {
+                target.bundledpkgs[id] = {
+                    "pxt.json": files["pxt_modules/core/pxt.json"],
+                    "Makefile": "# " + id, "part.mk": "# fragment " + id
+                };
+            }
+            const direct = pxt.cpp.getExtensionInfo(files, target, undefined, host);
+            const request = createExtensionRequest(files, target, undefined);
+            chai.expect(JSON.parse(request.files["pxt.json"]).cppDependencies.core).equals("embed:core---board");
+            const prepared = pxt.cpp.getExtensionInfo(
+                request.files, target, request.variant, host, request.compileSwitches
+            );
+            chai.expect(direct.generatedFiles["/Makefile"], field).equals("# core---board");
+            chai.expect(direct.generatedFiles["/part.mk"], field).equals("# fragment core---board");
+            chai.expect(prepared.compileData, field).equals(direct.compileData);
+        }
+    });
+
+    it("rejects conflicting explicit versions rather than choosing by traversal order", () => {
+        const target = extensionTestTarget();
+        const files = {
+            "pxt.json": JSON.stringify({
+                name: "project", dependencies: { aWrapper: "*", core: "embed:core---first" }, files: []
+            }),
+            "pxt_modules/aWrapper/pxt.json": JSON.stringify({
+                name: "wrapper", dependencies: { core: "embed:core---second" }, files: []
+            }),
+            "pxt_modules/core/pxt.json": JSON.stringify({
+                name: "core", dependencies: {}, files: ["source.c", "Makefile"]
+            }),
+            "pxt_modules/core/source.c": "// native"
+        };
+        for (const id of ["core---first", "core---second"])
+            target.bundledpkgs[id] = { "Makefile": "# " + id };
+        chai.expect(() => pxt.cpp.getExtensionInfo(files, target, undefined, host))
+            .throws("extension core has conflicting versions: embed:core---first, embed:core---second");
+        chai.expect(() => createExtensionRequest(files, target, undefined))
+            .throws("extension core has conflicting versions: embed:core---first, embed:core---second");
+    });
+
+    it("retains the bundle identity of root libraries in prepared requests", () => {
+        const target = extensionTestTarget();
+        const files = {
+            "pxt.json": JSON.stringify({
+                name: "core---board", files: ["core.c", "Makefile", "board.mk"], dependencies: {}
+            }),
+            "core.c": "// root library",
+            "Makefile": "# request copy",
+            "board.mk": "# request copy"
+        };
+        target.bundledpkgs["core---board"] = {
+            ...files, "Makefile": "# bundled makefile", "board.mk": "# bundled fragment"
+        };
+        const request = createExtensionRequest(files, target, undefined, "core---board");
+        chai.expect(request.rootBundleId).equals("core---board");
+        chai.expect(JSON.parse(request.files["pxt.json"]).name).equals("core---board");
+        chai.expect(request.files["Makefile"]).equals(undefined);
+        const results = [
+            pxt.cpp.getExtensionInfo(files, target, undefined, host, undefined, "core---board"),
+            pxt.cpp.getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches, request.rootBundleId)
+        ];
+        for (const result of results) {
+            chai.expect(result.generatedFiles["/Makefile"]).equals("# bundled makefile");
+            chai.expect(result.generatedFiles["/board.mk"]).equals("# bundled fragment");
+            chai.expect(result.generatedFiles["/Makefile.inc"]).contains("pxtapp/core---board/core.c");
+        }
+        chai.expect(results[1].compileData).equals(results[0].compileData);
+    });
+
+    it("resolves root bundle entries independently of their configuration names", () => {
+        const target = extensionTestTarget();
+        const buildFiles = ["Makefile", "board.mk", "missing.mk", "conditional.mk"];
+        const files: pxt.Map<string> = {
+            "pxt.json": JSON.stringify({
+                name: "hw", files: ["source.c"].concat(buildFiles), dependencies: {},
+                fileDependencies: { "conditional.mk": "feature" }
+            }),
+            "source.c": "// root library"
+        };
+        for (const filename of buildFiles)
+            files[filename] = "# request copy";
+        target.bundledpkgs["hw---board"] = {
+            "pxt.json": files["pxt.json"],
+            "Makefile": "# bundled makefile",
+            "board.mk": "# bundled fragment",
+            "conditional.mk": "# conditional fragment",
+            "unlisted.mk": "# unlisted fragment"
+        };
+        const request = createExtensionRequest(files, target, undefined, "hw---board");
+        chai.expect(JSON.parse(request.files["pxt.json"]).name).equals("hw");
+        for (const filename of buildFiles)
+            chai.expect(request.files[filename], filename).equals(undefined);
+        const results = [
+            pxt.cpp.getExtensionInfo(files, target, undefined, host, undefined, "hw---board"),
+            pxt.cpp.getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches, request.rootBundleId)
+        ];
+        for (const result of results) {
+            chai.expect(result.generatedFiles["/Makefile"]).equals("# bundled makefile");
+            chai.expect(result.generatedFiles["/board.mk"]).equals("# bundled fragment");
+            chai.expect(result.generatedFiles["/Makefile.inc"]).contains("pxtapp/hw/source.c");
+            for (const filename of ["missing.mk", "conditional.mk", "unlisted.mk"])
+                chai.expect(result.generatedFiles["/" + filename], filename).equals(undefined);
+        }
+        chai.expect(results[1].compileData).equals(results[0].compileData);
+    });
+
+    it("uses only explicit bundle identities or exact wildcard IDs for dependency scripts", () => {
+        for (const { name, version, directory, bundleId } of [
+            { name: "core", version: "embed:core---board", directory: "core", bundleId: "core---board" },
+            { name: "core", version: "embed:core---board", directory: "alias", bundleId: "core---board" },
+            { name: "core", version: "*", directory: "core---board", bundleId: "core---board" },
+            { name: "core---board", version: "*", directory: "core", bundleId: "core" },
+            { name: "core---board", version: "*", directory: "alias", bundleId: undefined },
+            { name: "core", version: "file:../core---board", directory: "core", bundleId: undefined },
+            { name: "core", version: "file:../core---board/./", directory: "core---board", bundleId: undefined },
+            { name: "core", version: "file:../../untrusted/core---board", directory: "outside", bundleId: undefined },
+            { name: "core", version: "file:C:\\target\\libs\\core---board\\", directory: "core", bundleId: undefined },
+            { name: "core---board", version: "github:owner/core#v1", directory: "core", bundleId: undefined },
+            { name: "core---board", version: "embed:missing", directory: "core", bundleId: undefined }
+        ]) {
+            const target = extensionTestTarget();
+            const buildFiles = ["Makefile", "board.mk", "missing.mk"];
+            const config = JSON.stringify({ name, files: ["source.c"].concat(buildFiles), dependencies: {} });
+            for (const id of ["core", "core---board"])
+                target.bundledpkgs[id] = {
+                    "pxt.json": config, "Makefile": "# " + id, "board.mk": "# fragment " + id
+                };
+            target.bundledpkgs["core---other"] = {
+                "pxt.json": config, "Makefile": "# other makefile", "missing.mk": "# other fragment"
+            };
+            const files: pxt.Map<string> = {
+                "pxt.json": JSON.stringify({ name: "project", files: [], dependencies: { [directory]: version } }),
+                [`pxt_modules/${directory}/pxt.json`]: config,
+                [`pxt_modules/${directory}/source.c`]: "// library source"
+            };
+            for (const filename of buildFiles)
+                files[`pxt_modules/${directory}/` + filename] = "# request copy";
+            const request = createExtensionRequest(files, target, undefined);
+            chai.expect(JSON.parse(request.files["pxt.json"]).cppDependencies[directory])
+                .equals(bundleId ? "embed:" + bundleId : version);
+            for (const filename of buildFiles)
+                chai.expect(request.files[`pxt_modules/${directory}/` + filename], filename).equals(undefined);
+            for (const input of [files, request.files]) {
+                const result = pxt.cpp.getExtensionInfo(input, target, undefined, host);
+                chai.expect(result.generatedFiles["/Makefile"], version).equals(bundleId ? "# " + bundleId : undefined);
+                chai.expect(result.generatedFiles["/board.mk"], version).equals(bundleId ? "# fragment " + bundleId : undefined);
+                chai.expect(result.generatedFiles["/missing.mk"], version).equals(undefined);
+            }
+            chai.expect(pxt.cpp.getExtensionInfo(request.files, target, undefined, host).compileData)
+                .equals(pxt.cpp.getExtensionInfo(files, target, undefined, host).compileData);
+        }
+    });
+
+    for (const buildEngine of ["dockermake", "dockerespidf"]) {
+        it(`keeps project and dependency native files separate in ${buildEngine} requests`, () => {
+            const target = extensionTestTarget();
+            target.compileService.buildEngine = buildEngine;
+            const sourcePath = buildEngine == "dockermake" ? "/pxtapp/" : "/main/";
+            const nativeFiles = ["source.cpp", "native.h", "support.c", "startup.S"];
+            for (const name of ["radio", "base", "core", "core---board"]) {
+                const config = JSON.stringify({ name, files: nativeFiles.concat("Makefile"), dependencies: {} });
+                target.bundledpkgs[name] = {
+                    "pxt.json": config, "Makefile": "# bundled makefile", "project.mk": "# bundled fragment"
+                };
+                const files: pxt.Map<string> = {
+                    "pxt.json": JSON.stringify({
+                        name, files: nativeFiles.concat("project.mk"), dependencies: { [name]: "*" }
+                    }),
+                    "project.mk": "# request copy",
+                    [`pxt_modules/${name}/pxt.json`]: config
+                };
+                for (const filename of nativeFiles) {
+                    files[filename] = "// project " + filename;
+                    files[`pxt_modules/${name}/` + filename] = "// dependency " + filename;
+                }
+                const request = createExtensionRequest(files, target, undefined);
+                chai.expect(request.rootBundleId).equals(undefined);
+                chai.expect(request.files["project.mk"]).equals(undefined);
+                const results = [
+                    pxt.cpp.getExtensionInfo(files, target, undefined, host),
+                    pxt.cpp.getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches, request.rootBundleId)
+                ];
+                for (const result of results) {
+                    for (const filename of nativeFiles) {
+                        const output = filename.replace(/\.S$/, ".s");
+                        const dependencyPath = filename == "native.h" && (name == "base" || /^core($|---)/.test(name))
+                            ? output : name + "/" + output;
+                        chai.expect(result.extensionFiles[sourcePath + "this/" + output], name + "/" + filename)
+                            .equals(files[filename]);
+                        chai.expect(result.extensionFiles[sourcePath + dependencyPath], name + "/" + filename)
+                            .equals(files[`pxt_modules/${name}/` + filename]);
+                    }
+                    chai.expect(result.generatedFiles["/Makefile"]).equals("# bundled makefile");
+                    chai.expect(result.generatedFiles["/project.mk"]).equals(undefined);
+                    chai.expect(Buffer.from(result.compileData, "base64").toString()).not.contains("request copy");
+                }
+                chai.expect(results[1].compileData).equals(results[0].compileData);
+            }
+        });
+
+        it(`preserves bundled root source paths in ${buildEngine} requests`, () => {
+            const target = extensionTestTarget();
+            target.compileService.buildEngine = buildEngine;
+            const sourcePath = buildEngine == "dockermake" ? "/pxtapp/" : "/main/";
+            const makefile = "SDL_OBJ := $(BUILD)/pxtapp/hw---vm/sdlmain.o\nPXT_OBJS := $(PXT_OBJS:$(SDL_OBJ)=)\n";
+            target.bundledpkgs["core---vm"] = {
+                "pxt.json": JSON.stringify({ name: "core---vm", files: ["Makefile"], dependencies: {} }),
+                "Makefile": makefile
+            };
+            for (const [bundleId, name] of [["hw---vm", "hw---vm"], ["hw---board", "hw"]]) {
+                const files: pxt.Map<string> = {
+                    "pxt.json": JSON.stringify({
+                        name, files: ["sdlmain.cpp", "native.h", "support.c", "startup.S"],
+                        dependencies: { "core---vm": "*" }
+                    }),
+                    "sdlmain.cpp": '#include "SDL.h"\n',
+                    "native.h": "// header",
+                    "support.c": "// support",
+                    "startup.S": "// assembly",
+                    "pxt_modules/core---vm/pxt.json": target.bundledpkgs["core---vm"]["pxt.json"]
+                };
+                target.bundledpkgs[bundleId] = { "pxt.json": files["pxt.json"] };
+                const request = createExtensionRequest(files, target, undefined, bundleId);
+                const results = [
+                    pxt.cpp.getExtensionInfo(files, target, undefined, host, undefined, bundleId),
+                    pxt.cpp.getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches, request.rootBundleId)
+                ];
+                for (const result of results) {
+                    for (const filename of ["sdlmain.cpp", "native.h", "support.c", "startup.s"])
+                        chai.expect(result.extensionFiles[sourcePath + name + "/" + filename], filename).not.equals(undefined);
+                    chai.expect(result.generatedFiles["/Makefile"]).equals(makefile);
+                    chai.expect(result.generatedFiles["/Makefile.inc"]).contains(name + "/sdlmain.cpp");
+                    if (buildEngine == "dockerespidf")
+                        chai.expect(result.generatedFiles["/main/CMakeLists.txt"]).contains('"' + name + '/sdlmain.cpp"');
+                }
+                chai.expect(results[1].compileData).equals(results[0].compileData);
+                for (const input of [files, request.files])
+                    chai.expect(pxt.cpp.getExtensionInfo(input, target, undefined, host)
+                        .extensionFiles[sourcePath + "this/sdlmain.cpp"]).equals(files["sdlmain.cpp"]);
+                delete target.bundledpkgs[bundleId];
+                for (const input of [files, request.files])
+                    chai.expect(() => pxt.cpp.getExtensionInfo(input, target, undefined, host, undefined, bundleId))
+                        .throws("not in the target bundle");
+            }
+        });
+    }
+
+    it("keeps root project paths and build-file selection consistent in prepared requests", () => {
+        for (const bundleId of ["pxt-project", "template"]) {
+            const target = extensionTestTarget();
+            target.bundledpkgs[bundleId] = {
+                "pxt.json": JSON.stringify({ name: "pxt-project", files: ["Makefile"], dependencies: {} }),
+                "Makefile": "# bundled makefile"
+            };
+            target.bundledpkgs["pxt-project-"] = {
+                "pxt.json": JSON.stringify({ name: "pxt-project-", files: [], dependencies: {} })
+            };
+            const files: pxt.Map<string> = {
+                "source.c": "// project source",
+                "Makefile": "# request copy"
+            };
+            for (const configFiles of [["source.c"], ["source.c", "Makefile"]]) {
+                files["pxt.json"] = JSON.stringify({ name: "My project", files: configFiles, dependencies: {} });
+                const request = createExtensionRequest(files, target, undefined);
+                chai.expect(request.files["Makefile"]).equals(undefined);
+                for (const input of [files, request.files]) {
+                    const result = pxt.cpp.getExtensionInfo(input, target, undefined, host);
+                    chai.expect(result.generatedFiles["/Makefile"]).equals(undefined);
+                    chai.expect(result.extensionFiles["/pxtapp/this/source.c"]).equals(files["source.c"]);
+                }
+                chai.expect(pxt.cpp.getExtensionInfo(request.files, target, undefined, host).compileData)
+                    .equals(pxt.cpp.getExtensionInfo(files, target, undefined, host).compileData);
+            }
+        }
+    });
+
+    it("selects shared-name root bundles only by exact bundle IDs", () => {
+        const target = extensionTestTarget();
+        const config: pxt.PackageConfig = {
+            name: "hw", files: ["source.c", "Makefile"], dependencies: {},
+            fileDependencies: { "Makefile": "feature" }
+        };
+        for (const id of ["hw---first", "hw---second"])
+            target.bundledpkgs[id] = { "pxt.json": JSON.stringify(config), "Makefile": "# " + id };
+        const files: pxt.Map<string> = {
+            "pxt.json": JSON.stringify(config), "source.c": "// library source", "Makefile": "# request copy",
+            "pxt_modules/feature/pxt.json": JSON.stringify({ name: "feature", files: [], dependencies: {} })
+        };
+        for (const enabled of [false, true]) {
+            config.dependencies = enabled ? { feature: "*" } : {};
+            files["pxt.json"] = JSON.stringify(config);
+            for (const rootBundleId of [undefined, "hw---first", "hw---second"]) {
+                const request = createExtensionRequest(files, target, undefined, rootBundleId);
+                chai.expect(request.rootBundleId).equals(rootBundleId);
+                chai.expect(request.files["Makefile"]).equals(undefined);
+                const results = [
+                    pxt.cpp.getExtensionInfo(files, target, undefined, host, undefined, rootBundleId),
+                    pxt.cpp.getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches, request.rootBundleId)
+                ];
+                for (const result of results) {
+                    chai.expect(result.generatedFiles["/Makefile"]).equals(
+                        enabled && rootBundleId ? "# " + rootBundleId : undefined
+                    );
+                    const nativeName = rootBundleId ? "hw" : "this";
+                    chai.expect(result.extensionFiles["/pxtapp/" + nativeName + "/source.c"]).equals(files["source.c"]);
+                }
+                chai.expect(results[1].compileData).equals(results[0].compileData);
+            }
+        }
+    });
+
+    it("rejects unavailable and noncanonical root bundle IDs", () => {
         const target = extensionTestTarget();
         const files = extensionTestFiles();
+        target.bundledpkgs["project---library"] = { "pxt.json": files["pxt.json"], "Makefile": "# bundled" };
+        for (const rootBundleId of ["project", "missing", "__proto__", "constructor", "", null, 1, {}, ["project---library"]]) {
+            for (const expression of [
+                "getExtensionInfo(files, target, undefined, host, undefined, rootBundleId)",
+                "createExtensionInfoRequest(files, target, undefined, rootBundleId)"
+            ]) {
+                chai.expect(() => vm.runInNewContext(expression, {
+                    getExtensionInfo: pxt.cpp.getExtensionInfo,
+                    createExtensionInfoRequest: pxt.cpp.createExtensionInfoRequest,
+                    files, target, host, rootBundleId
+                })).throws(/[Rr]oot bundle/);
+            }
+        }
+    });
+
+    for (const buildEngine of ["dockermake", "dockerespidf", "codal", "platformio", "yotta"]) {
+        it(`preserves root header layout in prepared ${buildEngine} requests`, () => {
+            const target = extensionTestTarget();
+            target.compileService.buildEngine = buildEngine;
+            if (buildEngine == "platformio")
+                target.compileService.platformioIni = ["[env:test]"];
+            const buildFiles = ["Makefile", "board.mk", "sdkconfig.defaults", "CMakeLists.txt"];
+            for (const name of ["base", "core", "core---board", "base-board", "core-board", "My project"]) {
+                const files: pxt.Map<string> = {
+                    "pxt.json": JSON.stringify({
+                        name, files: ["pxt.h", "include/board.h", "main.cpp"].concat(buildFiles), dependencies: {}
+                    }),
+                    "pxt.h": "// root header",
+                    "include/board.h": "// nested header",
+                    "main.cpp": '#include "pxt.h"\n' + extensionTestFiles()["main.cpp"]
+                };
+                for (const filename of buildFiles)
+                    files[filename] = "# request copy";
+                target.bundledpkgs[name] = { "pxt.json": files["pxt.json"] };
+                for (const rootBundleId of name == "My project" ? [undefined] : [undefined, name]) {
+                    const request = createExtensionRequest(files, target, undefined, rootBundleId);
+                    const direct = pxt.cpp.getExtensionInfo(files, target, undefined, host, undefined, rootBundleId);
+                    const prepared = pxt.cpp.getExtensionInfo(
+                        request.files, target, request.variant, host, request.compileSwitches, request.rootBundleId
+                    );
+                    chai.expect(prepared.extensionFiles, name).deep.equals(direct.extensionFiles);
+                    chai.expect(prepared.generatedFiles, name).deep.equals(direct.generatedFiles);
+                    chai.expect(prepared.compileData, name).equals(direct.compileData);
+                    chai.expect(prepared.sha, name).equals(direct.sha);
+                    const nativeName = rootBundleId || "this";
+                    const mainPath = Object.keys(direct.extensionFiles).find(filename => filename.endsWith("/" + nativeName + "/main.cpp"));
+                    chai.expect(mainPath, name).not.equals(undefined);
+                    const sourcePath = mainPath.slice(0, -nativeName.length - "/main.cpp".length);
+                    const headerPath = nativeName == "base" || /^core($|---)/.test(nativeName) ? "" : nativeName + "/";
+                    chai.expect(direct.extensionFiles[sourcePath + headerPath + "pxt.h"], name).equals(files["pxt.h"]);
+                    for (const filename of buildFiles) {
+                        chai.expect(request.files[filename], filename).equals(undefined);
+                        chai.expect(direct.generatedFiles["/" + filename], filename).equals(undefined);
+                        chai.expect(prepared.generatedFiles["/" + filename], filename).equals(undefined);
+                    }
+                }
+            }
+        });
+    }
+
+    it("does not reuse stale or caller-mutated results for changed native inputs", () => {
+        const target = extensionTestTarget();
+        target.bundledpkgs.core = {
+            "pxt.json": JSON.stringify({ name: "core", files: ["Makefile"], dependencies: {} }),
+            "Makefile": "# first"
+        };
+        const files = extensionTestFiles();
         const config = JSON.parse(files["pxt.json"]) as pxt.PackageConfig;
-        config.files.push("source.c", "startup.S", "Makefile");
+        config.files.push("source.c", "startup.S");
+        config.dependencies.core = "*";
         files["pxt.json"] = JSON.stringify(config);
+        files["pxt_modules/core/pxt.json"] = target.bundledpkgs.core["pxt.json"];
         files["source.c"] = "// first";
         files["startup.S"] = "// assembly";
-        files["Makefile"] = "# first";
         const first = pxt.cpp.getExtensionInfo(files, target, undefined, host);
         first.generatedFiles["/pxtapp/pxtconfig.h"] = "caller mutation";
         const cached = pxt.cpp.getExtensionInfo(files, target, undefined, host);
@@ -689,16 +1164,152 @@ ${member}
         files["source.c"] = "// second";
         const changedSource = pxt.cpp.getExtensionInfo(files, target, undefined, host);
         chai.expect(changedSource.sha).not.equals(first.sha);
-        files["Makefile"] = "# second";
+        target.bundledpkgs.core["Makefile"] = "# second";
         const changedMakefile = pxt.cpp.getExtensionInfo(files, target, undefined, host);
         chai.expect(changedMakefile.sha).not.equals(changedSource.sha);
         target.compileService.gittag = "v2";
         const second = pxt.cpp.getExtensionInfo(files, target, undefined, host);
         chai.expect(second.sha).not.equals(changedMakefile.sha);
-        chai.expect(second.extensionFiles["/pxtapp/project/source.c"]).equals("// second");
-        chai.expect(second.extensionFiles["/pxtapp/project/startup.s"]).equals("// assembly");
+        chai.expect(second.extensionFiles["/pxtapp/this/source.c"]).equals("// second");
+        chai.expect(second.extensionFiles["/pxtapp/this/startup.s"]).equals("// assembly");
         chai.expect(second.generatedFiles["/Makefile"]).equals("# second");
-        chai.expect(second.generatedFiles["/Makefile.inc"]).contains("pxtapp/project/source.c");
+        chai.expect(second.generatedFiles["/Makefile.inc"]).contains("pxtapp/this/source.c");
+    });
+
+    for (const buildEngine of ["dockermake", "dockerespidf"]) {
+        const buildFile = buildEngine == "dockermake" ? "Makefile.inc" : "CMakeLists.txt";
+        it(`requires ${buildFile} paths to use portable path characters`, () => {
+            const target = extensionTestTarget();
+            target.compileService.buildEngine = buildEngine;
+            target.bundledpkgs.core = {
+                "pxt.json": JSON.stringify({
+                    name: "core", files: buildEngine == "dockermake" ? ["core.h", "Makefile"] : ["core.h"],
+                    dependencies: {}
+                }),
+                "core.h": "// core header",
+                "Makefile": "# bundled makefile"
+            };
+            const unsupported = Array.from("$(){}`;&|#:=%*?\\\"' \t\r\n")
+                .map(ch => "name" + ch + "part")
+                .concat("/absolute", "../parent", "nested/../../parent", "nested//empty");
+            const check = (name: string, filename: string): void => {
+                const files: pxt.Map<string> = {
+                    "pxt.json": JSON.stringify({ name: "project", files: [], dependencies: { native: "*", core: "*" } }),
+                    "pxt_modules/core/pxt.json": target.bundledpkgs.core["pxt.json"],
+                    "pxt_modules/core/core.h": target.bundledpkgs.core["core.h"],
+                    "pxt_modules/core/Makefile": target.bundledpkgs.core["Makefile"],
+                    "pxt_modules/native/pxt.json": JSON.stringify({ name, files: [filename], dependencies: {} }),
+                    ["pxt_modules/native/" + filename]: "// native source"
+                };
+                for (const rootBundleId of [undefined, "native"]) {
+                    const inputFiles = rootBundleId ? {
+                        ...files,
+                        "pxt.json": JSON.stringify({ name, files: [filename], dependencies: { core: "*" } }),
+                        [filename]: "// root source"
+                    } : files;
+                    target.bundledpkgs.native = { "pxt.json": files["pxt_modules/native/pxt.json"] };
+                    const request = createExtensionRequest(inputFiles, target, undefined, rootBundleId);
+                    for (const input of [inputFiles, request.files]) {
+                        chai.expect(
+                            () => pxt.cpp.getExtensionInfo(input, target, undefined, host, request.compileSwitches, request.rootBundleId),
+                            JSON.stringify({ name, filename, rootBundleId })
+                        ).throws("Invalid native file path for " + buildFile);
+                    }
+                }
+            };
+            const extensions = buildEngine == "dockermake" ? [".c", ".cpp", ".h", ".s", ".S"] : [".c", ".cpp", ".s", ".S"];
+            for (const value of unsupported) {
+                check(value, "source.c");
+                for (const ext of extensions)
+                    check("native", value + ext);
+            }
+        });
+    }
+
+    it("preserves nested native paths and variant package names in CMakeLists.txt", () => {
+        const target = extensionTestTarget();
+        target.compileService.buildEngine = "dockerespidf";
+        const files: pxt.Map<string> = {
+            "pxt.json": JSON.stringify({
+                name: "My project", files: ["./src/Native-1.2.cpp"], dependencies: { hw: "*" }
+            }),
+            "./src/Native-1.2.cpp": "// root source",
+            "pxt_modules/hw---Board_1.2/pxt.json": JSON.stringify({
+                name: "hw---Board_1.2", files: ["src/native.c", "startup/Board.S"], dependencies: {}
+            }),
+            "pxt_modules/hw---Board_1.2/src/native.c": "// C source",
+            "pxt_modules/hw---Board_1.2/startup/Board.S": "// assembly"
+        };
+        const request = createExtensionRequest(files, target, undefined);
+        const result = pxt.cpp.getExtensionInfo(request.files, target, undefined, host, request.compileSwitches);
+        chai.expect(result.generatedFiles["/Makefile"]).equals(undefined);
+        const cmake = result.generatedFiles["/main/CMakeLists.txt"];
+        chai.expect(cmake).contains('"this/./src/Native-1.2.cpp"');
+        chai.expect(cmake).contains('"hw---Board_1.2/src/native.c"');
+        chai.expect(cmake).contains('"hw---Board_1.2/startup/Board.s"');
+        chai.expect(pxt.cpp.getExtensionInfo(files, target, undefined, host).compileData).equals(result.compileData);
+    });
+
+    it("preserves nested native paths and variant package names in Makefile.inc", () => {
+        const target = extensionTestTarget();
+        target.bundledpkgs.core = {
+            "pxt.json": JSON.stringify({ name: "core", files: ["Makefile"], dependencies: {} }),
+            "Makefile": "# bundled makefile"
+        };
+        const filenames = ["./src/Native-1.2.cpp", "inc/Native_1.h", "src/native.c", "startup/Board.S"];
+        const files: pxt.Map<string> = {
+            "pxt.json": JSON.stringify({
+                name: "hw---Board_1.2", files: filenames, dependencies: { core: "*" }
+            }),
+            "pxt_modules/core/pxt.json": target.bundledpkgs.core["pxt.json"]
+        };
+        for (const filename of filenames)
+            files[filename] = "// native source";
+        const result = pxt.cpp.getExtensionInfo(files, target, undefined, host);
+        const makefile = result.generatedFiles["/Makefile.inc"];
+        chai.expect(makefile).contains("PXT_C = pxtapp/this/src/native.c\n");
+        chai.expect(makefile).contains("PXT_CPP = pxtapp/this/./src/Native-1.2.cpp ");
+        chai.expect(makefile).contains("PXT_S = pxtapp/this/startup/Board.s\n");
+        chai.expect(makefile).contains("pxtapp/this/inc/Native_1.h");
+        chai.expect(pxt.cpp.getExtensionInfo(files, target, undefined, host)).deep.equals(result);
+        const config = JSON.parse(files["pxt.json"]) as pxt.PackageConfig;
+        config.name = "hw board";
+        files["pxt.json"] = JSON.stringify(config);
+        chai.expect(pxt.cpp.getExtensionInfo(files, target, undefined, host).compileData).equals(result.compileData);
+    });
+
+    it("resolves build files through bundled packages", () => {
+        const target = extensionTestTarget();
+        target.bundledpkgs.core = {
+            "pxt.json": JSON.stringify({ name: "core", files: ["Makefile", "extra.mk"], dependencies: {} }),
+            "Makefile": "# bundled makefile"
+        };
+        const buildFiles = ["Makefile", "extra.mk", "sdkconfig.defaults", "CMakeLists.txt"];
+        const files: pxt.Map<string> = {
+            "pxt.json": JSON.stringify({
+                name: "project", files: ["main.c"].concat(buildFiles), dependencies: { core: "*", ext: "*" }
+            }),
+            "main.c": "// project",
+            "pxt_modules/core/pxt.json": target.bundledpkgs.core["pxt.json"],
+            "pxt_modules/core/Makefile": "# request copy",
+            "pxt_modules/core/extra.mk": "# request copy",
+            "pxt_modules/ext/pxt.json": JSON.stringify({ name: "ext", files: buildFiles, dependencies: {} })
+        };
+        for (const filename of buildFiles) {
+            files[filename] = "# request copy";
+            files["pxt_modules/ext/" + filename] = "# request copy";
+        }
+        const result = pxt.cpp.getExtensionInfo(files, target, undefined, host);
+        chai.expect(result.generatedFiles["/Makefile"]).equals("# bundled makefile");
+        for (const filename of buildFiles.slice(1))
+            chai.expect(result.generatedFiles["/" + filename], filename).equals(undefined);
+        chai.expect(Buffer.from(result.compileData, "base64").toString()).not.contains("request copy");
+
+        delete target.bundledpkgs.core;
+        const unbundled = pxt.cpp.getExtensionInfo(files, target, undefined, host);
+        for (const filename of buildFiles)
+            chai.expect(unbundled.generatedFiles["/" + filename], filename).equals(undefined);
+        chai.expect(unbundled.generatedFiles["/Makefile.inc"]).equals(undefined);
     });
 
     it("reports configuration conflicts with package identifiers", () => {
@@ -1101,6 +1712,252 @@ ${member}
 });
 
 describe("package extension info integration", () => {
+    function loadPackage(files: pxt.Map<string>, rootBundleId?: string): pxt.MainPackage {
+        const host: pxt.Host = {
+            rootBundleId,
+            readFile: (pkg, name) => files[(pkg.id == "this" ? "" : "pxt_modules/" + pkg.id + "/") + name],
+            writeFile: (pkg, name, content) => { files[name] = content; },
+            downloadPackageAsync: async () => { throw new Error("Unexpected package download"); },
+            getHexInfoAsync: async () => { throw new Error("Unexpected native compilation"); },
+            cacheStoreAsync: async () => {},
+            cacheGetAsync: async () => undefined
+        };
+        const pkg = new pxt.MainPackage(host);
+        pkg.isLoaded = true;
+        pkg.loadConfig(true);
+        return pkg;
+    }
+
+    it("allows missing generated declarations only while seeding a target bundle", async () => {
+        const previousTarget = pxt.appTarget;
+        const previousVariant = pxt.appTargetVariant;
+        try {
+            pxt.appTargetVariant = undefined;
+            pxt.setAppTarget(extensionTestTarget());
+            const files: pxt.Map<string> = {
+                "pxt.json": JSON.stringify({
+                    name: "library", files: ["Makefile", "shims.d.ts", "enums.d.ts", "dal.d.ts"], dependencies: {}
+                }),
+                "Makefile": "# make"
+            };
+            const pkg = loadPackage(files);
+            const seed = await pkg.filesToBePublishedAsync(true, false, true, true);
+            chai.expect(seed["Makefile"]).equals("# make");
+            chai.expect(seed["shims.d.ts"]).equals(undefined);
+            chai.expect(seed["enums.d.ts"]).equals(undefined);
+            chai.expect(seed["dal.d.ts"]).equals(undefined);
+            const expectMissing = async (allowMissingGeneratedFiles: boolean, filename: string): Promise<void> => {
+                let error: Error;
+                try {
+                    await pkg.filesToBePublishedAsync(true, false, true, allowMissingGeneratedFiles);
+                } catch (e) {
+                    error = e;
+                }
+                chai.expect(error && error.message).equals("referenced file missing: " + filename);
+            };
+            await expectMissing(false, "shims.d.ts");
+            files["shims.d.ts"] = "// generated";
+            files["enums.d.ts"] = "// generated";
+            await expectMissing(false, "dal.d.ts");
+            delete files["Makefile"];
+            await expectMissing(true, "Makefile");
+        } finally {
+            if (previousTarget) pxt.setAppTarget(previousTarget);
+            else pxt.appTarget = previousTarget;
+            pxt.appTargetVariant = previousVariant;
+        }
+    });
+
+    it("retains available optional build files without requiring unselected missing files", async () => {
+        const previousTarget = pxt.appTarget;
+        const previousVariant = pxt.appTargetVariant;
+        try {
+            pxt.appTargetVariant = undefined;
+            pxt.setAppTarget(extensionTestTarget());
+            for (const testOnly of [false, true]) {
+                const files: pxt.Map<string> = {
+                    "pxt.json": JSON.stringify({
+                        name: "library", dependencies: {}, files: testOnly ? [] : ["optional.mk"],
+                        testFiles: testOnly ? ["optional.mk"] : [],
+                        fileDependencies: testOnly ? {} : { "optional.mk": "feature" }
+                    })
+                };
+                const pkg = loadPackage(files);
+                pkg.ignoreTests = true;
+                chai.expect((await pkg.filesToBePublishedAsync(true, false, true))["optional.mk"]).equals(undefined);
+                files["optional.mk"] = "# available";
+                chai.expect((await pkg.filesToBePublishedAsync(true, false, true))["optional.mk"]).equals("# available");
+                delete files["optional.mk"];
+                pkg.ignoreTests = false;
+                delete pkg.config.fileDependencies["optional.mk"];
+                let error: Error;
+                try {
+                    await pkg.filesToBePublishedAsync(true, false, true);
+                } catch (e) {
+                    error = e;
+                }
+                chai.expect(error?.message).equals("referenced file missing: optional.mk");
+            }
+        } finally {
+            if (previousTarget) pxt.setAppTarget(previousTarget);
+            else pxt.appTarget = previousTarget;
+            pxt.appTargetVariant = previousVariant;
+        }
+    });
+
+    it("carries explicit root bundle identity through native compile requests", async () => {
+        const previousTarget = pxt.appTarget;
+        const previousVariant = pxt.appTargetVariant;
+        try {
+            pxt.appTargetVariant = undefined;
+            const target = extensionTestTarget();
+            target.compile.switches.profile = true;
+            const files: pxt.Map<string> = {
+                "pxt.json": JSON.stringify({
+                    name: "hw", binaryonly: true, files: ["source.c", "native.h", "Makefile", "board.mk", "conditional.mk", "missing.mk"],
+                    dependencies: {}, fileDependencies: { "conditional.mk": "feature" }
+                }),
+                "source.c": "// root source",
+                "native.h": "// root header",
+                "Makefile": "# request copy",
+                "board.mk": "# request copy",
+                "conditional.mk": "# request copy",
+                "missing.mk": "# request copy"
+            };
+            for (const id of ["hw---first", "hw---second"]) {
+                target.bundledpkgs[id] = {
+                    "pxt.json": files["pxt.json"], "Makefile": "# make " + id, "board.mk": "# fragment " + id,
+                    "conditional.mk": "# conditional " + id
+                };
+            }
+            pxt.setAppTarget(target);
+            const backendTarget: pxt.TargetBundle = pxt.Util.clone(target);
+            backendTarget.compile.switches.profile = false;
+            for (const rootBundleId of [undefined, "hw---first", "hw---second"]) {
+                const pkg = loadPackage(files, rootBundleId);
+                let submitted: pxtc.ExtensionInfo;
+                pkg.host().getHexInfoAsync = async info => { submitted = info; return undefined; };
+                const options = await pkg.getCompileOptionsAsync({
+                    ...pkg.getTargetOptions(), isNative: true, keepCppFiles: true
+                });
+                const encoded = Buffer.from(submitted.projectCompileData, "base64");
+                const request = JSON.parse(encoded.toString("utf8")) as ExtensionInfoRequest;
+                chai.expect(request.rootBundleId).equals(rootBundleId);
+                chai.expect(request.compileSwitches.profile).equals(true);
+                chai.expect(JSON.parse(request.files["pxt.json"])).not.have.property("rootBundleId");
+                chai.expect(submitted.projectCompileSha).equals(crypto.createHash("sha256").update(encoded).digest("hex"));
+                const result = pxt.cpp.getExtensionInfo(
+                    request.files, backendTarget, request.variant, {
+                        cache: {}, logger: { debug: () => {}, log: () => {} },
+                        perf: { measureStart: () => {}, measureEnd: () => {} }
+                    }, request.compileSwitches, request.rootBundleId
+                );
+                chai.expect(result.compileData).equals(options.extinfo.compileData);
+                chai.expect(result.generatedFiles["/pxtapp/pxtconfig.h"]).contains("#define PXT_PROFILE 1");
+                chai.expect(result.generatedFiles["/Makefile"]).equals(rootBundleId ? "# make " + rootBundleId : undefined);
+                chai.expect(result.generatedFiles["/board.mk"]).equals(rootBundleId ? "# fragment " + rootBundleId : undefined);
+                chai.expect(result.generatedFiles["/conditional.mk"]).equals(undefined);
+                chai.expect(result.generatedFiles["/missing.mk"]).equals(undefined);
+                chai.expect(Buffer.from(result.compileData, "base64").toString()).not.contains("request copy");
+                chai.expect(result.extensionFiles["/pxtapp/" + (rootBundleId ? "hw" : "this") + "/source.c"])
+                    .equals(files["source.c"]);
+            }
+        } finally {
+            if (previousTarget) pxt.setAppTarget(previousTarget);
+            else pxt.appTarget = previousTarget;
+            pxt.appTargetVariant = previousVariant;
+        }
+    });
+
+    it("packages conditional build files for selection by later projects", async () => {
+        const previousTarget = pxt.appTarget;
+        const previousVariant = pxt.appTargetVariant;
+        try {
+            pxt.appTargetVariant = undefined;
+            const target = extensionTestTarget();
+            pxt.setAppTarget(target);
+            const bundledFiles = {
+                "pxt.json": JSON.stringify({
+                    name: "core", files: ["core.c", "Makefile", "feature.mk"], dependencies: {},
+                    fileDependencies: { "feature.mk": "feature" }
+                }),
+                "core.c": "// core",
+                "Makefile": "# make",
+                "feature.mk": "# conditional fragment"
+            };
+            const core = loadPackage(bundledFiles);
+            chai.expect((await core.filesToBePublishedAsync(true))["feature.mk"]).equals(undefined);
+            target.bundledpkgs.core = await core.filesToBePublishedAsync(true, false, true);
+            chai.expect(target.bundledpkgs.core["feature.mk"]).equals("# conditional fragment");
+            pxt.setAppTarget(target);
+            const files: pxt.Map<string> = {
+                "pxt.json": JSON.stringify({ name: "project", files: [], dependencies: { core: "*", feature: "*" } }),
+                "pxt_modules/feature/pxt.json": JSON.stringify({ name: "feature", files: [], dependencies: {} })
+            };
+            for (const filename of Object.keys(target.bundledpkgs.core))
+                files["pxt_modules/core/" + filename] = target.bundledpkgs.core[filename];
+            const project = loadPackage(files);
+            for (const id of ["core", "feature"]) {
+                const dep = new pxt.Package(id, "*", project, project, id);
+                dep.config = JSON.parse(files["pxt_modules/" + id + "/pxt.json"]);
+                dep.isLoaded = true;
+                project.deps[id] = dep;
+            }
+            const options = await project.getCompileOptionsAsync({
+                ...project.getTargetOptions(), isNative: false, keepCppFiles: true
+            });
+            chai.expect(options.extinfo.generatedFiles["/feature.mk"]).equals("# conditional fragment");
+            chai.expect(options.extinfo.generatedFiles["/Makefile"]).equals("# make");
+            const request = createExtensionRequest(files, target, undefined);
+            const result = pxt.cpp.getExtensionInfo(request.files, target, undefined, {
+                cache: {}, logger: { debug: () => {}, log: () => {} },
+                perf: { measureStart: () => {}, measureEnd: () => {} }
+            });
+            chai.expect(result.compileData).equals(options.extinfo.compileData);
+        } finally {
+            if (previousTarget) pxt.setAppTarget(previousTarget);
+            else pxt.appTarget = previousTarget;
+            pxt.appTargetVariant = previousVariant;
+        }
+    });
+
+    it("compiles native source for simulator projects independently of their display names", async () => {
+        const previousTarget = pxt.appTarget;
+        const previousVariant = pxt.appTargetVariant;
+        try {
+            pxt.appTargetVariant = undefined;
+            const target = extensionTestTarget();
+            target.bundledpkgs.core = {
+                "pxt.json": JSON.stringify({ name: "core", files: ["Makefile"], dependencies: {} }),
+                "Makefile": "# make"
+            };
+            pxt.setAppTarget(target);
+            const files: pxt.Map<string> = {
+                "pxt.json": JSON.stringify({
+                    name: "My project", files: ["source.cpp", "header.h"], dependencies: { core: "*" }
+                }),
+                "source.cpp": "// source",
+                "header.h": "// header",
+                "pxt_modules/core/pxt.json": target.bundledpkgs.core["pxt.json"]
+            };
+            const project = loadPackage(files);
+            const core = new pxt.Package("core", "*", project, project, "core");
+            core.config = JSON.parse(files["pxt_modules/core/pxt.json"]);
+            core.isLoaded = true;
+            project.deps.core = core;
+            const options = await project.getCompileOptionsAsync({
+                ...project.getTargetOptions(), isNative: false, keepCppFiles: true
+            });
+            chai.expect(options.name).equals("My project");
+            chai.expect(options.extinfo.generatedFiles["/Makefile.inc"]).contains("pxtapp/this/source.cpp");
+            chai.expect(options.extinfo.generatedFiles["/pxtapp/pointers.cpp"]).contains('#include "this/header.h"');
+        } finally {
+            if (previousTarget) pxt.setAppTarget(previousTarget);
+            else pxt.appTarget = previousTarget;
+            pxt.appTargetVariant = previousVariant;
+        }
+    });
+
     it("compiles all variants without switching or mutating the active target", async () => {
         const previousTarget = pxt.appTarget;
         const previousVariant = pxt.appTargetVariant;

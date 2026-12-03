@@ -115,13 +115,7 @@ namespace pxt.cpp {
         }
     }
 
-    interface ExtensionPackage {
-        id: string;
-        path: string;
-        config: PackageConfig;
-        files: string[];
-        version: string;
-    }
+    import ExtensionPackage = packageUtils.ExtensionPackage;
 
     export interface ExtensionInfoHost {
         cache: Map<pxtc.ExtensionInfo>;
@@ -136,120 +130,48 @@ namespace pxt.cpp {
      * Generates native extension files from pxt.json and project files, with dependencies
      * under pxt_modules/<directory>/. Dependencies resolve by directory, pxt.json name,
      * or their prefix before "---".
-     * Bundled packages supply missing Makefile, sdkconfig.defaults, and CMakeLists.txt files.
+     * Build files like Makefile, *.mk, sdkconfig.defaults, and CMakeLists.txt are read from the target bundle.
      * Supplied compile switches replace the target's variant switches.
+     *
+     * rootBundleId is only passed when compiling one of the packages bundled in the
+     * apptarget as the top-level package. The id passed here should match the folder
+     * name of that package in the target, which is not necessarily the same as the name
+     * in its pxt.json file. User projects should never supply a rootBundleId.
+     *
      * The target must not have variant overrides applied.
-     * @example getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches)
+     * @example getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches, request.rootBundleId)
      */
     export function getExtensionInfo(
         files: Map<string>,
         target: TargetBundle,
         variant: string,
         host: ExtensionInfoHost,
-        compileSwitches?: pxtc.CompileSwitches
+        compileSwitches?: pxtc.CompileSwitches,
+        rootBundleId?: string
     ): pxtc.ExtensionInfo {
         const appTarget = getAppTargetVariant(target, variant);
         if (compileSwitches) appTarget.compile.switches = { ...compileSwitches };
         const bundledPackages = appTarget.bundledpkgs || {};
-        const bundledBuildFiles = ["Makefile", "sdkconfig.defaults", "CMakeLists.txt"];
+        const rootBundledFiles = packageUtils.getRootBundledPackage(bundledPackages, rootBundleId);
         const constsName = "dal.d.ts"
         let sourcePath = "/source/"
         let disabledDeps = ""
-        const packages: Map<ExtensionPackage> = {};
-        const runtimePackages: Map<boolean> = {};
-        const packagePaths: Map<string[]> = Object.create(null);
-        for (const path of Object.keys(files)) {
-            const match = /^pxt_modules\/([^/]+)\/pxt\.json$/.exec(path);
-            if (!match) continue;
-            const config = JSON.parse(files[path]) as PackageConfig;
-            const directory = path.slice(0, -"pxt.json".length);
-            for (const id of [match[1], config.name]) {
-                if (!id) continue;
-                for (const alias of [id, id.replace(/---.*/, "")]) {
-                    const paths = packagePaths[alias] || (packagePaths[alias] = []);
-                    if (paths.indexOf(directory) < 0)
-                        paths.push(directory);
-                }
-            }
-        }
-        const resolvePath = (id: string): string => {
-            if (id == "this") return "";
-            const path = "pxt_modules/" + id + "/";
-            if (files[path + "pxt.json"] != null) return path;
-            const paths = packagePaths[id];
-            if (paths && paths.length > 1)
-                U.userError(`extension ${id} matches multiple directories: ${paths.join(", ")}`);
-            return paths && paths[0];
-        };
+        const mainPkgDeps = packageUtils.prepareExtensionPackages(
+            files, appTarget, variant, message => host.logger.log(message)
+        );
+        const mainPkg = mainPkgDeps.find(pkg => !pkg.path);
+        // Bundled Makefiles may refer to library paths; project display names are not native paths.
+        const mainNativeName = rootBundledFiles ? mainPkg.config.name : "this";
         const readFile = (pkg: ExtensionPackage, name: string): string => {
-            if (bundledBuildFiles.indexOf(name) >= 0 && pkg.path) {
-                const id = pkg.path.slice("pxt_modules/".length, -1);
-                const bundledFile = bundledPackages[id] && bundledPackages[id][name];
-                if (bundledFile != null) return bundledFile;
+            if (packageUtils.isBuildFile(name)) {
+                const bundledFiles = pkg.path ? pkg.bundleId && U.lookup(bundledPackages, pkg.bundleId) : rootBundledFiles;
+                return bundledFiles && U.lookup(bundledFiles, name);
             }
             return files[pkg.path + name];
         };
-        const dependencies = (pkg: ExtensionPackage): Map<string> => packageUtils.getConfigDependencies(
-            pkg.config,
-            pkg.id == "this",
-            false,
-            id => resolvePath(id) != null
-        );
-        const visit = (id: string, version: string, runtime: boolean): void => {
-            const path = resolvePath(id);
-            if (path == null)
-                U.userError(`extension ${id} is missing pxt.json`);
-            if (runtimePackages[path] || (!runtime && packages[path])) return;
-            if (runtime) runtimePackages[path] = true;
-            let pkg = packages[path];
-            if (!pkg) {
-                const configText = files[path + "pxt.json"];
-                if (!configText)
-                    U.userError(`extension ${id} is missing pxt.json`);
-                const config = JSON.parse(configText) as PackageConfig;
-                if (!config.dependencies || !Array.isArray(config.files))
-                    U.userError(`Invalid pxt.json in extension ${id}`);
-                packageUtils.removeUnsupportedPackageConfigFields(
-                    config, path + "pxt.json", message => host.logger.log(message)
-                );
-                const packageId = path ? path.slice("pxt_modules/".length, -1) : "this";
-                pkg = packages[path] = { id: packageId, path, config, files: [], version };
-            }
-            const deps = dependencies(pkg);
-            for (const dep of Object.keys(deps))
-                visit(dep, deps[dep], runtime);
-            for (const dep of Object.keys(pkg.config.cppDependencies || {}))
-                visit(dep, pkg.config.cppDependencies[dep], false);
-        };
-        visit("this", "file:.", true);
-        const mainPkg = packages[""];
-        const mainPkgDeps = U.values(packages).sort((a, b) =>
-            a.id == b.id ? 0 : a.id == "this" ? 1 : b.id == "this" ? -1 : U.strcmp(a.id, b.id));
-
-        for (const pkg of mainPkgDeps) {
-            pkg.files = packageUtils.getConfigFiles(
-                pkg.config,
-                pkg == mainPkg,
-                appTarget,
-                id => !!runtimePackages[resolvePath(id)],
-                condition => host.logger.log(`invalid dependency expression: ${condition} in ${pkg.id}`)
-            );
-            if (pkg.path) {
-                const id = pkg.path.slice("pxt_modules/".length, -1);
-                const bundledFiles = bundledPackages[id];
-                for (const name of bundledBuildFiles) {
-                    if (bundledFiles && bundledFiles[name] != null && pkg.files.indexOf(name) < 0)
-                        pkg.files.push(name);
-                }
-            }
-        }
-
         const mainDeps: ExtensionPackage[] = [];
-        const disablesVariant = (pkg: ExtensionPackage): boolean =>
-            packageUtils.isVariantDisabled(pkg.config, variant);
         for (let pkg of mainPkgDeps) {
-            if (disablesVariant(pkg) ||
-                Object.keys(dependencies(pkg)).some(id => disablesVariant(packages[resolvePath(id)]))) {
+            if (pkg.disabled) {
                 if (disabledDeps)
                     disabledDeps += ", "
                 disabledDeps += pkg.id
@@ -277,13 +199,14 @@ namespace pxt.cpp {
             compile,
             compileService,
             mainConfig: mainPkg.config,
+            mainNativeName,
+            rootBundleId,
             packages: mainDeps.map(pkg => ({
                 id: pkg.id,
                 config: pkg.config,
                 version: pkg.version,
                 files: pkg.files.filter(fn => fn == constsName ||
-                    /\.(h|cpp|c|S|s|mk)$/.test(fn) ||
-                    ["Makefile", "sdkconfig.defaults", "CMakeLists.txt"].indexOf(fn) >= 0)
+                    /\.(h|cpp|c|S|s)$/.test(fn) || packageUtils.isBuildFile(fn))
                     .map(fn => [fn, readFile(pkg, fn)])
             }))
         });
@@ -354,8 +277,10 @@ namespace pxt.cpp {
             }
 
             for (const fn of pkg.files) {
-                if (["Makefile", "sdkconfig.defaults", "CMakeLists.txt"].indexOf(fn) >= 0 || U.endsWith(fn, ".mk")) {
-                    res.generatedFiles["/" + fn] = readFile(pkg, fn)
+                if (packageUtils.isBuildFile(fn)) {
+                    const src = readFile(pkg, fn)
+                    if (src != null)
+                        res.generatedFiles["/" + fn] = src
                 }
             }
         }
@@ -1019,6 +944,7 @@ namespace pxt.cpp {
             let seenMain = false
 
             for (let pkg of mainDeps) {
+                const nativeName = pkg == mainPkg ? mainNativeName : pkg.config.name
                 thisErrors = ""
                 parseJson(pkg)
                 if (pkg == mainPkg) {
@@ -1040,8 +966,8 @@ namespace pxt.cpp {
                 for (let fn of files) {
                     const isHeader = isHeaderFn(fn)
                     if (isHeader || U.endsWith(fn, ext)) {
-                        let fullName = pkg.config.name + "/" + fn
-                        if ((pkg.config.name == "base" || /^core($|---)/.test(pkg.config.name)) && isHeader)
+                        let fullName = nativeName + "/" + fn
+                        if ((nativeName == "base" || /^core($|---)/.test(nativeName)) && isHeader)
                             fullName = fn
                         if (isHeader)
                             includesInc += `#include "${isYotta ? sourcePath.slice(1) : ""}${fullName}"\n`
@@ -1062,7 +988,7 @@ namespace pxt.cpp {
                     }
                     if (U.endsWith(fn, ".c") || U.endsWith(fn, ".S") || U.endsWith(fn, ".s")) {
                         let src = readFile(pkg, fn)
-                        res.extensionFiles[sourcePath + pkg.config.name + "/" + fn.replace(/\.S$/, ".s")] = src
+                        res.extensionFiles[sourcePath + nativeName + "/" + fn.replace(/\.S$/, ".s")] = src
                     }
                 }
                 if (thisErrors) {
@@ -1101,9 +1027,15 @@ namespace pxt.cpp {
 
         optSettings["PXT_TARGET"] = JSON.stringify(appTarget.id)
 
-        function allFilesWithExt(ext: string) {
-            let allfiles = Object.keys(res.extensionFiles).concat(Object.keys(res.generatedFiles))
-            return allfiles.filter(f => U.endsWith(f, ext)).map(s => s.slice(1))
+        function allFilesWithExt(ext: string, buildFile: string): string[] {
+            const allfiles = Object.keys(res.extensionFiles).concat(Object.keys(res.generatedFiles))
+            const paths = allfiles.filter(f => U.endsWith(f, ext)).map(s => s.slice(1))
+            for (const path of paths) {
+                if (/[^a-zA-Z0-9_./-]/.test(path) ||
+                    path.split("/").some(part => !part || part == ".."))
+                    U.userError(lf("Invalid native file path for {0}: {1}", buildFile, path))
+            }
+            return paths
         }
 
         const configJson = U.jsonUnFlatten(optSettings)
@@ -1116,9 +1048,9 @@ namespace pxt.cpp {
             res.generatedFiles["/package.json"] = JSON.stringify(packageJson, null, 4) + "\n"
         } else if (isEspIdf) {
             const files = U.concatArrayLike<string>([
-                allFilesWithExt(".c"),
-                allFilesWithExt(".cpp"),
-                allFilesWithExt(".s")
+                allFilesWithExt(".c", "CMakeLists.txt"),
+                allFilesWithExt(".cpp", "CMakeLists.txt"),
+                allFilesWithExt(".s", "CMakeLists.txt")
             ]).map(s => s.slice(sourcePath.length - 1)).concat(["main.cpp"])
             files.push("pointers.cpp")
             res.generatedFiles[sourcePath + "CMakeLists.txt"] =
@@ -1208,7 +1140,8 @@ int main() {
         if (res.generatedFiles["/Makefile"]) {
             let inc = ""
             let add = (name: string, ext: string) => {
-                inc += `${name} = ${allFilesWithExt(ext).join(" ")}\n`
+                const paths = allFilesWithExt(ext, "Makefile.inc")
+                inc += `${name} = ${paths.join(" ")}\n`
             }
             add("PXT_C", ".c")
             add("PXT_CPP", ".cpp")

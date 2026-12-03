@@ -649,7 +649,7 @@ namespace pxt {
         dependencies(includeCpp = false): pxt.Map<string> {
             return packageUtils.getConfigDependencies(
                 this.config,
-                this.level == 0,
+                this.level == 0 && !this.ignoreTests,
                 includeCpp,
                 (id, version) => version != "*" || !!pxt.appTarget.bundledpkgs[id]
             );
@@ -1151,6 +1151,7 @@ namespace pxt {
             const disabledVariants = pxt.appTarget.disabledVariants;
 
             let shimsGenerated = false
+            const rootBundleId = this.host().getBundledPackageId?.(this) ?? this.host().rootBundleId;
             const extensionFiles: Map<string> = {};
             let extensionTarget: TargetBundle;
             const extensionHost: cpp.ExtensionInfoHost = {
@@ -1169,9 +1170,9 @@ namespace pxt {
                 try {
                     const compileVariant = variant || pxt.appTargetVariant;
                     res.target = pxt.getAppTargetVariant(extensionTarget, compileVariant).compile;
-                    einfo = cpp.getExtensionInfo(extensionFiles, extensionTarget, compileVariant, extensionHost);
+                    einfo = cpp.getExtensionInfo(extensionFiles, extensionTarget, compileVariant, extensionHost, undefined, rootBundleId);
                     if (target.isNative) {
-                        cpp.injectProjectCompileData(einfo, extensionFiles, extensionTarget, compileVariant);
+                        cpp.injectProjectCompileData(einfo, extensionFiles, extensionTarget, compileVariant, rootBundleId);
                     }
 
                     if (!shimsGenerated && (einfo.shimsDTS || einfo.enumsDTS)) {
@@ -1206,14 +1207,20 @@ namespace pxt {
             await this.loadAsync()
             this.loadConfig(true);
             extensionTarget = pxt.getUnpatchedAppTarget();
-            for (const pkg of this.sortedDeps(true)) {
+            const packages = this.sortedDeps(true);
+            const versions: Map<string> = Object.create(null);
+            for (const pkg of packages) {
+                const bundleId = pkg == this ? rootBundleId : this.host().getBundledPackageId?.(pkg);
+                versions[pkg.id] = bundleId ? "embed:" + bundleId : pkg.version();
+            }
+            for (const pkg of packages) {
                 const prefix = pkg == this ? "" : "pxt_modules/" + pkg.id + "/";
                 const config = U.clone(pkg.config);
                 const resolveVersions = (deps: Map<string>): Map<string> => {
                     const result: Map<string> = {};
                     for (const id of Object.keys(deps || {})) {
                         const dep = pkg.resolveDep(id);
-                        if (dep) result[id] = dep.version();
+                        if (dep) result[id] = versions[dep.id];
                     }
                     return result;
                 };
@@ -1370,7 +1377,16 @@ namespace pxt {
             return cfg;
         }
 
-        async filesToBePublishedAsync(allowPrivate = false, packExternalExtensions = false): Promise<Map<string>> {
+        /**
+         * Target bundles also need build files that may be selected by a different project's dependencies.
+         * A bundle seeded before docs run can omit declarations that have not been generated yet.
+         */
+        async filesToBePublishedAsync(
+            allowPrivate = false,
+            packExternalExtensions = false,
+            includeAllBuildFiles = false,
+            allowMissingGeneratedFiles = false
+        ): Promise<Map<string>> {
             const files: Map<string> = {};
             await this.loadAsync();
 
@@ -1379,12 +1395,23 @@ namespace pxt {
 
             const cfg = this.prepareConfigToBePublished();
             files[pxt.CONFIG_NAME] = pxt.Package.stringifyConfig(cfg);
-            for (let f of this.getFiles()) {
+            const selectedFiles = this.getFiles();
+            const filenames = selectedFiles.slice();
+            if (includeAllBuildFiles) {
+                for (const filename of this.config.files.concat(this.config.testFiles || []).filter(packageUtils.isBuildFile)) {
+                    if (filenames.indexOf(filename) < 0)
+                        filenames.push(filename);
+                }
+            }
+            for (let f of filenames) {
                 // already stored
                 if (f === pxt.CONFIG_NAME || f === HISTORY_FILE) continue;
                 let str = this.readFile(f)
-                if (str == null)
+                if (str == null) {
+                    if (allowMissingGeneratedFiles && (f == "shims.d.ts" || f == "enums.d.ts" || f == "dal.d.ts")) continue;
+                    if (includeAllBuildFiles && packageUtils.isBuildFile(f) && selectedFiles.indexOf(f) < 0) continue;
                     U.userError("referenced file missing: " + f)
+                }
                 files[f] = str
             }
 

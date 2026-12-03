@@ -1488,15 +1488,13 @@ function forEachBundledPkgAsync(f: (pkg: pxt.MainPackage, dirname: string) => Pr
     }
 
     return U.promiseMapAllSeries(folders, (dirname) => {
-        const host = new Host();
+        const host = new Host(/prj$/.test(dirname) ? undefined : path.basename(dirname));
         const pkgPath = path.join(nodeutil.targetDir, dirname);
         pxt.debug(`building bundled package at ${pkgPath}`)
 
         // if the package is under node_modules/ , slurp any existing files
-        const m = /node_modules[\\\/][^\\\/]*[\\\/]libs[\\\/](\w+)$/i.exec(pkgPath);
-        if (m) {
-            const bdir = m[1];
-            const overridePath = path.join("libs", bdir);
+        const overridePath = getBundledPackageOverridePath(pkgPath);
+        if (overridePath) {
             pxt.debug(`override with files from ${overridePath}`)
             if (nodeutil.existsDirSync(overridePath)) {
                 host.fileOverrides = {};
@@ -2682,6 +2680,48 @@ function compressApiInfo(inf: Map<pxt.PackageApiInfo>) {
     return inf
 }
 
+async function shouldSkipNativeBuildAsync(): Promise<boolean> {
+    const enabled = process.env["PXT_SKIP_NATIVE_BUILD"];
+    if (!enabled || enabled == "0") return false;
+    if (enabled != "1")
+        U.userError("PXT_SKIP_NATIVE_BUILD must be 1 to enable the emergency native-build bypass.");
+
+    const git = (args: string[], allowNonZeroExit = false): Promise<Buffer> => nodeutil.spawnWithPipeAsync({
+        cmd: "git", args, cwd: nodeutil.targetDir, shell: false, silent: true, allowNonZeroExit
+    });
+    let base = process.env["PXT_NATIVE_BUILD_BASE"];
+    if (!base) {
+        const eventPath = process.env["GITHUB_EVENT_PATH"];
+        if (!eventPath)
+            U.userError("PXT_SKIP_NATIVE_BUILD=1 requires PXT_NATIVE_BUILD_BASE or a GitHub pull request or push event.");
+        const event = nodeutil.readJson(eventPath) as {
+            pull_request?: { base?: { sha?: string } };
+            before?: string;
+        };
+        base = event.pull_request?.base?.sha || event.before;
+        if (typeof base != "string" || !/^[a-f\d]{40}$/i.test(base) || /^0+$/.test(base))
+            U.userError("Cannot determine the native-build comparison base. Set PXT_NATIVE_BUILD_BASE to an available Git commit or ref.");
+        // GitHub Actions normally checks out only one commit.
+        if (!(await git(["rev-parse", "--verify", "--quiet", "--end-of-options", base + "^{commit}"], true)).length)
+            await git(["fetch", "--no-tags", "--depth=1", "origin", base]);
+    }
+
+    const baseSha = (await git(["rev-parse", "--verify", "--end-of-options", base + "^{commit}"])).toString("utf8").trim();
+    const changedFiles = (await git(["diff", "--name-only", "--no-renames", "-z", baseSha, "HEAD", "--"]))
+        .toString("utf8").split("\0")
+        .filter(filename => filename && pxt.packageUtils.isBuildFile(path.basename(filename))).sort();
+    if (!changedFiles.length) {
+        pxt.log("PXT_SKIP_NATIVE_BUILD=1: no build-file changes found; native builds remain enabled.");
+        return false;
+    }
+
+    pxt.warn(`PXT_SKIP_NATIVE_BUILD=1: SKIPPING NATIVE BUILDS. Build files changed since ${baseSha}: ` +
+        changedFiles.map(filename => JSON.stringify(filename)).join(", ") +
+        ". Non-native checks will still run, but native images and offline HEX caches will not be rebuilt. " +
+        "Validate these changes locally before merging.");
+    return true;
+}
+
 async function buildTargetCoreAsync(options: BuildTargetOptions = {}) {
     let cfg = readLocalPxTarget()
     updateDefaultProjects(cfg);
@@ -2691,6 +2731,7 @@ async function buildTargetCoreAsync(options: BuildTargetOptions = {}) {
     cfg.bundledpkgs = {}
     pxt.setAppTarget(cfg);
     pxt.reloadAppTargetVariant();
+    const skipNativeBuild = !options.quick && !!pxt.appTarget.compile?.hasHex && await shouldSkipNativeBuildAsync();
     dirsToWatch = cfg.bundleddirs.slice()
     if (pxt.appTarget.id != "core") {
         if (fs.existsSync("theme")) {
@@ -2726,8 +2767,30 @@ async function buildTargetCoreAsync(options: BuildTargetOptions = {}) {
     const packageDirs = (pxt.appTarget.staticpkgdirs?.extensions || pxt.appTarget.bundleddirs).map(dir => path.resolve(dir));
     const rootDir = process.cwd();
 
+    const initialVariant = pxt.appTargetVariant;
+    const collectBundleAsync = async (allowMissingGeneratedFiles = false): Promise<void> => {
+        // Agent Note: collect with an empty saved bundle so optional test dependencies are not treated as installed.
+        cfg.bundledpkgs = {};
+        pxt.appTargetVariant = initialVariant;
+        pxt.setAppTarget(cfg);
+        pxt.reloadAppTargetVariant();
+        await forEachBundledPkgAsync(async (pkg, dirname) => {
+            if (!/prj$/.test(dirname))
+                cfg.bundledpkgs[path.basename(dirname)] =
+                    await pkg.filesToBePublishedAsync(true, false, true, allowMissingGeneratedFiles);
+        }, true);
+        pxt.appTargetVariant = initialVariant;
+        pxt.setAppTarget(cfg);
+        pxt.reloadAppTargetVariant();
+    };
+
     await buildWebStringsAsync();
-    if (!options.quick) await internalGenDocsAsync(false, true)
+    await collectBundleAsync(!options.quick);
+    if (!options.quick) {
+        await internalGenDocsAsync(false, true);
+        // Docs can regenerate declarations, so publish those rather than the seed copies.
+        await collectBundleAsync();
+    }
 
     await forEachBundledPkgAsync(async (pkg, dirname) => {
         pxt.log(`building bundled ${dirname}`);
@@ -2738,17 +2801,15 @@ async function buildTargetCoreAsync(options: BuildTargetOptions = {}) {
         for (let p of config.additionalFilePaths)
             dirsToWatch.push(path.resolve(p));
 
-        const publishFiles = await pkg.filesToBePublishedAsync(true);
-        if (!isPrj) {
-            cfg.bundledpkgs[path.basename(dirname)] = publishFiles
-        }
         if (isHw || (isCore && pxt.appTarget.simulator && pxt.appTarget.simulator.dynamicBoardDefinition)) {
             isPrj = true
         }
 
         let res: TargetPackageInfo = null;
         if (!options.quick) {
-            res = await testForBuildTargetAsync(isPrj || (!options.skipCore && isCore), builtInfo[dirname] && builtInfo[dirname].sha);
+            res = await testForBuildTargetAsync(
+                isPrj || (!options.skipCore && isCore), builtInfo[dirname] && builtInfo[dirname].sha, skipNativeBuild
+            );
         }
 
         if (!res) return;
@@ -2769,7 +2830,7 @@ async function buildTargetCoreAsync(options: BuildTargetOptions = {}) {
         }
 
         // For the projects, we need to save the base HEX file to the offline HEX cache
-        if (isPrj && pxt.appTarget.compile?.hasHex) {
+        if (isPrj && pxt.appTarget.compile?.hasHex && !skipNativeBuild) {
             if (!pkgOptions) {
                 pxt.debug(`Failed to extract native image for project ${dirname}`);
                 return;
@@ -2820,7 +2881,7 @@ async function buildTargetCoreAsync(options: BuildTargetOptions = {}) {
                 mainPkg = new pxt.MainPackage(host);
 
                 try {
-                    const extraRes = await testForBuildTargetAsync(true, null);
+                    const extraRes = await testForBuildTargetAsync(true, null, skipNativeBuild);
 
                     if (extraRes) {
                         const hexFileExtInfo = [extraRes.options.extinfo, ...(extraRes.options.otherMultiVariants?.map(el => el.extinfo) || [])];
@@ -3389,10 +3450,68 @@ class SnippetHost implements pxt.Host {
     }
 }
 
+function getBundledPackageOverridePath(pkgPath: string): string | undefined {
+    const match = /node_modules[\\\/][^\\\/]*[\\\/]libs[\\\/](\w+)$/i.exec(pkgPath);
+    return match && path.join(nodeutil.targetDir, "libs", match[1]);
+}
+
+function getLocalBundleId(directory = process.cwd()): string | undefined {
+    const realDirectory = fs.realpathSync(directory);
+    const directories = U.unique(
+        (pxt.getUnpatchedAppTarget().bundleddirs || []).concat(pxt.appTarget.bundleddirs || []),
+        dirname => dirname
+    );
+    const bundledDirectory = directories.find(dirname => {
+        if (/prj$/.test(dirname)) return false;
+        const bundledPath = path.resolve(nodeutil.targetDir, dirname);
+        const overridePath = getBundledPackageOverridePath(bundledPath);
+        return [bundledPath, overridePath].some(sourcePath => sourcePath &&
+            fs.existsSync(sourcePath) && path.relative(fs.realpathSync(sourcePath), realDirectory) == "");
+    });
+    return bundledDirectory && path.basename(bundledDirectory);
+}
+
+function checkNativeBuildContext(mainPkg: pxt.MainPackage, host: Host): void {
+    // Variants may intentionally replace scripts; compare source files with the saved base bundle.
+    const bundles = pxt.getUnpatchedAppTarget().bundledpkgs || {};
+    for (const pkg of mainPkg.sortedDeps(true)) {
+        const id = host.getBundledPackageId(pkg);
+        const buildFiles = pkg.config.files.concat(pkg.config.testFiles || []).filter(pxt.packageUtils.isBuildFile);
+        if (!id) {
+            if (pkg.verProtocol() == "file" && buildFiles.length)
+                U.userError(`Local build files in ${pkg.id} are not supported by the CLI. Add them to a target bundle instead.`);
+            continue;
+        }
+        const bundledFiles = U.lookup(bundles, id);
+        if (!bundledFiles)
+            U.userError(`Target library ${id} is not in the generated target bundle. Rebuild the target bundle first.`);
+        for (const filename of buildFiles) {
+            const local = pkg.readFile(filename);
+            const bundled = U.lookup(bundledFiles, filename);
+            if ((local != null || bundled != null) && local !== bundled)
+                U.userError(`Local build file ${id}/${filename} differs from the target bundle. Rebuild the target bundle first.`);
+        }
+    }
+}
+
 class Host
     implements pxt.Host {
     fileOverrides: Map<string> = {}
     queue = new pxt.Util.PromiseQueue();
+
+    constructor(private readonly rootLibraryId?: string) {}
+
+    get rootBundleId(): string | undefined {
+        return this.rootLibraryId ?? getLocalBundleId();
+    }
+
+    getBundledPackageId(pkg: pxt.Package): string | undefined {
+        const id = pkg.level == 0 ? this.rootBundleId :
+            pkg.verProtocol() == "file" && getLocalBundleId(path.dirname(path.resolve(this.resolve(pkg, pxt.CONFIG_NAME))));
+        if (id && !U.lookup(pxt.appTarget.bundledpkgs || {}, id))
+            U.userError(`Target library ${id} is not in the generated target bundle. Rebuild the target bundle first.`);
+        return id || undefined;
+    }
 
     resolve(module: pxt.Package, filename: string) {
         //pxt.debug(`resolving ${module.level}:${module.id} -- ${filename} in ${path.resolve(".")}`)
@@ -3470,6 +3589,7 @@ class Host
     }
 
     getHexInfoAsync(extInfo: pxtc.ExtensionInfo): Promise<pxtc.HexInfo> {
+        checkNativeBuildContext(mainPkg, this);
         if (process.env["PXT_LOCAL_DOCKER_TEST"] === "yes") {
             const compileReq = JSON.parse(Buffer.from(extInfo.compileData, "base64").toString("utf8"))
             const mappedFiles =
@@ -3512,7 +3632,7 @@ class Host
             nodeutil.writeFileSync("built/cpp.json", nodeutil.stringify(compileReq))
         }
 
-        if (!forceBuild) {
+        if (!forceBuild && !forceLocalBuild) {
             const cachedPath = path.resolve(nodeutil.targetDir, "built", "hexcache", extInfo.sha + ".hex");
             pxt.debug("trying " + cachedPath)
             try {
@@ -4303,21 +4423,22 @@ function testAssemblers(): Promise<void> {
 }
 
 
-function testForBuildTargetAsync(useNative: boolean, cachedSHA: string): Promise<TargetPackageInfo> {
+function testForBuildTargetAsync(useNative: boolean, cachedSHA: string, skipNativeBuild = false): Promise<TargetPackageInfo> {
     let opts: pxtc.CompileOptions
     let api: pxtc.ApisInfo;
 
     let sha: string;
 
+    mainPkg.ignoreTests = true
     return mainPkg.loadAsync()
         .then(() => {
-            mainPkg.ignoreTests = true
             copyCommonFiles();
             setBuildEngine();
             let target = mainPkg.getTargetOptions()
             if (target.hasHex)
                 target.isNative = true
-            if (!useNative)
+            // Agent Note: bypass native output, not the compile below; disabling API caching must not hide TypeScript errors.
+            if (!useNative || skipNativeBuild)
                 target.isNative = false
             return mainPkg.getCompileOptionsAsync(target)
         })
@@ -7297,8 +7418,7 @@ function initCommands() {
     simpleCmd("help", "display this message or info about a command", pc => {
         p.printHelp(pc.args, console.log)
         console.log(`
-The following environment variables modify the behavior of the CLI when set to
-non-empty string:
+The following environment variables modify the behavior of the CLI:
 
 PXT_DEBUG            - display extensive logging info
 PXT_USE_HID          - use webusb or hid to flash device
@@ -7311,6 +7431,9 @@ PXT_FORCE_GITHUB_PROXY - always using backend cloud to download github repositor
 These apply to the C++ runtime builds:
 
 PXT_FORCE_LOCAL  - compile C++ on the local machine, not the cloud service
+PXT_SKIP_NATIVE_BUILD - set to 1 to skip target native builds only when build files changed
+PXT_NATIVE_BUILD_BASE - Git commit/ref to compare with HEAD for the emergency bypass;
+                       defaults to the GitHub pull request base or push's previous commit
 PXT_NODOCKER     - don't use Docker image, and instead use host's
                    arm-none-eabi-gcc (doesn't apply to Linux targets unless set to 'force')
 PXT_RUNTIME_DEV  - always rebuild the C++ runtime, allowing for modification

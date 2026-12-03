@@ -7,93 +7,41 @@ namespace pxt.cpp {
         variant: string;
         versions: { target: string; [key: string]: string };
         compileSwitches?: pxtc.CompileSwitches;
+       /**
+         * When building a target's bundled library, this property is used to store the
+         * folder name of the bundled package being compiled, which is in turn used by
+         * getExtensionInfo. This property should not be set for user projects.
+         */
+        rootBundleId?: string;
     }
 
     export function createExtensionInfoRequest(
         files: Map<string>,
         target: TargetBundle,
-        variant: string
+        variant: string,
+        rootBundleId?: string
     ): string {
         if (!target || !target.id || !target.versions?.target)
             U.userError("A target ID and version are required to create an extension info request.");
         const appTarget = getAppTargetVariant(target, variant);
-        const configs: Map<PackageConfig> = Object.create(null);
-        const aliases: Map<string[]> = Object.create(null);
-        for (const filename of Object.keys(files).sort()) {
-            const match = /^(pxt_modules\/(.+)\/)?pxt\.json$/.exec(filename);
-            if (!match) continue;
-            const path = match[1] || "";
-            const config = configs[path] = JSON.parse(files[filename]) as PackageConfig;
-            // Nested directories (e.g. file: dependencies) only resolve by exact path,
-            // matching getExtensionInfo
-            if (!path || match[2].indexOf("/") >= 0) continue;
-            for (const id of [match[2], config.name]) {
-                if (!id) continue;
-                for (const alias of [id, id.replace(/---.*/, "")]) {
-                    const paths = aliases[alias] || (aliases[alias] = []);
-                    if (paths.indexOf(path) < 0) paths.push(path);
-                }
-            }
-        }
-        const resolvePath = (id: string): string => {
-            if (id == "this") return "";
-            const exact = "pxt_modules/" + id + "/";
-            if (configs[exact]) return exact;
-            const paths = aliases[id];
-            if (paths && paths.length > 1)
-                U.userError(`extension ${id} matches multiple directories: ${paths.join(", ")}`);
-            return paths && paths[0];
-        };
-        const dependencies = (path: string): Map<string> => packageUtils.getConfigDependencies(
-            configs[path], !path, false, id => resolvePath(id) != null
-        );
-        const packages: Map<string> = Object.create(null);
-        const runtimePackages: Map<boolean> = Object.create(null);
-        const visit = (id: string, version: string, runtime: boolean): void => {
-            const path = resolvePath(id);
-            if (path == null || !configs[path])
-                U.userError(`extension ${id} is missing pxt.json`);
-            if (runtimePackages[path] || (!runtime && packages[path] != null)) return;
-            const config = configs[path];
-            if (!config.dependencies || !Array.isArray(config.files))
-                U.userError(`Invalid pxt.json in extension ${id}`);
-            if (runtime) runtimePackages[path] = true;
-            if (packages[path] == null) {
-                packageUtils.removeUnsupportedPackageConfigFields(
-                    config, path + "pxt.json", message => pxt.log(message)
-                );
-                packages[path] = version;
-            }
-            const deps = dependencies(path);
-            for (const dep of Object.keys(deps).sort())
-                visit(dep, deps[dep], runtime);
-            for (const dep of Object.keys(config.cppDependencies || {}).sort())
-                visit(dep, config.cppDependencies[dep], false);
-        };
-        visit("this", "file:.", true);
+        packageUtils.getRootBundledPackage(appTarget.bundledpkgs, rootBundleId);
+        const packages = packageUtils.prepareExtensionPackages(files, appTarget, variant, message => pxt.log(message));
 
         const requestFiles: Map<string> = {};
         const nativeDependencies: Map<string> = {};
         const forceUtf8 = !appTarget.compile.utf8 &&
-            Object.keys(packages).some(path => configs[path].utf8);
-        for (const path of Object.keys(packages).sort()) {
-            const original = configs[path];
-            const id = path ? path.slice("pxt_modules/".length, -1) : "this";
-
-            const nativeFiles = packageUtils.getConfigFiles(
-                original, !path, appTarget, dep => !!runtimePackages[resolvePath(dep)],
-                condition => pxt.log(`invalid dependency expression: ${condition} in ${id}`)
-            ).filter(filename => filename == "dal.d.ts" ||
-                /\.(h|cpp|c|S|s|mk)$/.test(filename));
-
-            const disabled = packageUtils.isVariantDisabled(original, variant) ||
-                Object.keys(dependencies(path)).some(dep =>
-                    packageUtils.isVariantDisabled(configs[resolvePath(dep)], variant));
+            packages.some(pkg => pkg.config.utf8);
+        for (const pkg of packages) {
+            const { path, id, config: original, disabled } = pkg;
+            const packageFiles = pkg.files.filter(filename => filename == "dal.d.ts" ||
+                /\.(h|cpp|c|S|s)$/.test(filename) || packageUtils.isBuildFile(filename));
+            const nativeFiles = packageFiles.filter(filename => !packageUtils.isBuildFile(filename));
 
             const config: PackageConfig = {
-                name: path ? original.name : "this",
+                name: path || rootBundleId ? original.name : "pxt-project",
                 dependencies: {},
-                files: nativeFiles
+                // Agent Note: keep selected build-file names, not contents; dependency flattening loses their guards.
+                files: packageFiles
             };
 
             if (disabled) config.disablesVariants = [variant];
@@ -110,8 +58,8 @@ namespace pxt.cpp {
             }
 
             if (original.codal) config.codal = original.codal;
-            if (path && !nativeFiles.length && !disabled && !config.yotta && !config.codal) continue;
-            if (path) nativeDependencies[id] = packages[path];
+            if (path && !packageFiles.length && !disabled && !config.yotta && !config.codal) continue;
+            if (path) nativeDependencies[id] = pkg.bundleId ? "embed:" + pkg.bundleId : pkg.version;
             requestFiles[path + "pxt.json"] = canonicalJson(config);
             for (const filename of nativeFiles) {
                 if (files[path + filename] != null)
@@ -130,7 +78,8 @@ namespace pxt.cpp {
             target: target.id,
             versions: target.versions as CompileExtProjectReq["versions"],
             variant: variant || "",
-            compileSwitches: appTarget.compile.switches
+            compileSwitches: appTarget.compile.switches,
+            rootBundleId
         } as CompileExtProjectReq);
     }
 
@@ -148,9 +97,10 @@ namespace pxt.cpp {
         extensionInfo: pxtc.ExtensionInfo,
         files: Map<string>,
         target: TargetBundle,
-        variant: string
-    ) {
-        const data = createExtensionInfoRequest(files, target, variant);
+        variant: string,
+        rootBundleId?: string
+    ): void {
+        const data = createExtensionInfoRequest(files, target, variant, rootBundleId);
 
         extensionInfo.projectCompileData = ts.pxtc.encodeBase64(U.toUTF8(data));
         extensionInfo.projectCompileSha = ts.pxtc.BrowserImpl.sha256buffer(U.toUTF8Array(data));

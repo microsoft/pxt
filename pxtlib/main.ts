@@ -456,6 +456,14 @@ namespace pxt {
     }
 
     export interface Host {
+        /**
+         * When building a target's bundled library, this property is used to store the
+         * folder name of the bundled package being compiled, which is in turn used by
+         * getExtensionInfo. This property should not be set for user projects.
+         */
+        rootBundleId?: string;
+        /** Identifies verified local target libraries without supplying or changing their bundled files. */
+        getBundledPackageId?(pkg: Package): string | undefined;
         readFile(pkg: Package, filename: string, skipAdditionalFiles?: boolean): string;
         writeFile(pkg: Package, filename: string, contents: string, force?: boolean): void;
         downloadPackageAsync(pkg: Package, deps?: string[]): Promise<void>;

@@ -4,6 +4,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as ts from "typescript";
+import * as url from "url";
 import * as vm from "vm";
 import * as nodeutil from "../../cli/nodeutil";
 import * as commandParser from "../../cli/commandparser";
@@ -30,8 +31,8 @@ const sourceFile = ts.createSourceFile("cli.ts", fs.readFileSync(path.resolve("c
     ts.ScriptTarget.Latest, true);
 // Load the real command without initializing unrelated CLI services.
 function commandScript(name: string): vm.Script {
-    const declaration = sourceFile.statements.find((statement): statement is ts.FunctionDeclaration =>
-        ts.isFunctionDeclaration(statement) && statement.name?.text === name);
+    const declaration = sourceFile.statements.find((statement): statement is ts.FunctionDeclaration | ts.ClassDeclaration =>
+        (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === name);
     if (!declaration) throw new Error(`Cannot find ${name}`);
     return new vm.Script(ts.transpileModule(declaration.getText(sourceFile), {
         compilerOptions: { target: ts.ScriptTarget.ES2017, module: ts.ModuleKind.CommonJS }
@@ -264,6 +265,732 @@ describe("staticpkg bump options", () => {
         await command.run("--nopr");
         chai.expect(command.bump.calls).deep.equals([]);
         chai.expect(command.calls).deep.equals(["clear", "build", "package"]);
+    });
+});
+
+describe("emergency native build bypass", () => {
+    let directory: string;
+    let base: string;
+    const git = (...args: string[]): string => child_process.execFileSync("git", args, {
+        cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]
+    }).trim();
+    const commit = () => {
+        git("add", "-A");
+        git("commit", "-m", "Update fixture");
+    };
+    const bypass = (env: NodeJS.ProcessEnv, cwd = directory) => {
+        const warnings: string[] = [];
+        const run: () => Promise<boolean> = commandScript("shouldSkipNativeBuildAsync").runInNewContext({
+            pxt: { packageUtils: pxt.packageUtils, warn: (message: string) => warnings.push(message), log: () => {} },
+            U: pxt.Util, path, process: { env },
+            nodeutil: {
+                targetDir: cwd,
+                readJson: nodeutil.readJson,
+                spawnWithPipeAsync: nodeutil.spawnWithPipeAsync
+            }
+        });
+        return { run, warnings };
+    };
+
+    beforeEach(() => {
+        directory = fs.mkdtempSync(path.join(os.tmpdir(), "pxt-native-bypass-"));
+        git("init", "--initial-branch=main");
+        git("config", "user.name", "PXT tests");
+        git("config", "user.email", "pxt-tests@example.com");
+        git("config", "commit.gpgsign", "false");
+        git("config", "core.hooksPath", path.join(directory, "unused-hooks"));
+        fs.mkdirSync(path.join(directory, "libs"));
+        fs.mkdirSync(path.join(directory, "libs", "core"));
+        fs.writeFileSync(path.join(directory, "libs", "core", "Makefile"), "# original make");
+        fs.writeFileSync(path.join(directory, "libs", "core", "part.mk"), "# original fragment");
+        fs.writeFileSync(path.join(directory, "main.ts"), "let value = 0;");
+        commit();
+        base = git("rev-parse", "HEAD");
+    });
+
+    afterEach(() => rimraf.sync(directory));
+
+    it("does not inspect Git without an explicit opt-in", async () => {
+        for (const enabled of [undefined, "0"]) {
+            const command = bypass({ PXT_SKIP_NATIVE_BUILD: enabled, PXT_NATIVE_BUILD_BASE: "unavailable" });
+            chai.expect(await command.run()).equals(false);
+            chai.expect(command.warnings).deep.equals([]);
+        }
+    });
+
+    it("keeps native builds enabled for unchanged files and source-only commits", async () => {
+        const command = bypass({ PXT_SKIP_NATIVE_BUILD: "1", PXT_NATIVE_BUILD_BASE: base });
+        chai.expect(await command.run()).equals(false);
+        fs.writeFileSync(path.join(directory, "main.ts"), "let value = 1;");
+        commit();
+        chai.expect(await command.run()).equals(false);
+        chai.expect(command.warnings).deep.equals([]);
+    });
+
+    it("warns before bypassing native builds for committed script changes", async () => {
+        fs.writeFileSync(path.join(directory, "libs", "core", "Makefile"), "# changed make");
+        commit();
+        const command = bypass({ PXT_SKIP_NATIVE_BUILD: "1", PXT_NATIVE_BUILD_BASE: base });
+        chai.expect(await command.run()).equals(true);
+        chai.expect(command.warnings.length).equals(1);
+        chai.expect(command.warnings[0]).contains("SKIPPING NATIVE BUILDS");
+        chai.expect(command.warnings[0]).contains("libs/core/Makefile");
+        chai.expect(command.warnings[0]).contains("Validate these changes locally");
+    });
+
+    it("detects added and deleted scripts, including scripts renamed to non-build files", async () => {
+        fs.renameSync(path.join(directory, "libs", "core", "Makefile"), path.join(directory, "build.txt"));
+        fs.unlinkSync(path.join(directory, "libs", "core", "part.mk"));
+        fs.writeFileSync(path.join(directory, "sdkconfig.defaults"), "# new config");
+        commit();
+        const command = bypass({ PXT_SKIP_NATIVE_BUILD: "1", PXT_NATIVE_BUILD_BASE: base });
+        chai.expect(await command.run()).equals(true);
+        for (const filename of ["libs/core/Makefile", "libs/core/part.mk", "sdkconfig.defaults"])
+            chai.expect(command.warnings[0]).contains(filename);
+        chai.expect(command.warnings[0]).not.contains("build.txt");
+    });
+
+    it("fails closed for invalid opt-ins or unavailable comparison bases", async () => {
+        await expectRejected(bypass({ PXT_SKIP_NATIVE_BUILD: "true" }).run(), "must be 1");
+        await expectRejected(bypass({ PXT_SKIP_NATIVE_BUILD: "1" }).run(), "requires PXT_NATIVE_BUILD_BASE");
+        const command = bypass({ PXT_SKIP_NATIVE_BUILD: "1", PXT_NATIVE_BUILD_BASE: "unavailable" });
+        await expectRejected(command.run(), "rev-parse");
+        chai.expect(command.warnings).deep.equals([]);
+    });
+
+    it("uses an available GitHub comparison base without fetching", async () => {
+        fs.writeFileSync(path.join(directory, "libs", "core", "Makefile"), "# changed make");
+        commit();
+        const eventPath = path.join(directory, "event.json");
+        fs.writeFileSync(eventPath, JSON.stringify({ pull_request: { base: { sha: base } } }));
+        const command = bypass({ PXT_SKIP_NATIVE_BUILD: "1", GITHUB_EVENT_PATH: eventPath });
+        chai.expect(await command.run()).equals(true);
+        chai.expect(command.warnings[0]).contains("libs/core/Makefile");
+    });
+
+    for (const event of ["pull_request", "push"]) {
+        it(`fetches the ${event} comparison base for a shallow GitHub Actions checkout`, async () => {
+            fs.writeFileSync(path.join(directory, "libs", "core", "Makefile"), "# changed make");
+            commit();
+            const remote = path.join(directory, "remote");
+            const checkout = path.join(directory, "checkout");
+            git("clone", "--bare", ".", remote);
+            git("clone", "--depth=1", url.pathToFileURL(remote).toString(), checkout);
+            const eventPath = path.join(directory, "event.json");
+            fs.writeFileSync(eventPath, JSON.stringify(
+                event == "pull_request" ? { pull_request: { base: { sha: base } } } : { before: base }
+            ));
+            const command = bypass({ PXT_SKIP_NATIVE_BUILD: "1", GITHUB_EVENT_PATH: eventPath }, checkout);
+            chai.expect(await command.run()).equals(true);
+            chai.expect(command.warnings[0]).contains("libs/core/Makefile");
+        });
+    }
+});
+
+describe("target bundle preparation", () => {
+    it("identifies library roots by their target source directories", () => {
+        const targetDir = path.resolve("test-target");
+        let cwd = path.join(targetDir, "libs", "hw---first");
+        const realPaths: pxt.Map<string> = {
+            [path.join(targetDir, "libs", "hw---first")]: cwd,
+            [path.join(targetDir, "libs", "hw---second")]: path.resolve("linked-target", "hw---second"),
+            [path.join(targetDir, "libs", "radio")]: path.join(targetDir, "libs", "radio"),
+            [path.join(targetDir, "node_modules", "pxt-common-packages", "libs", "core")]:
+                path.join(targetDir, "node_modules", "pxt-common-packages", "libs", "core"),
+            [path.join(targetDir, "libs", "core")]: path.join(targetDir, "libs", "core"),
+            [path.join(targetDir, "libs", "sampleprj")]: path.join(targetDir, "libs", "sampleprj")
+        };
+        const getLocalBundleId: () => string = commandScript("getLocalBundleId").runInNewContext({
+            pxt: {
+                appTarget: { bundleddirs: ["libs/radio", "libs/sampleprj", "node_modules/pxt-common-packages/libs/core"] },
+                getUnpatchedAppTarget: () => ({ bundleddirs: ["libs/missing", "libs/hw---first", "libs/hw---second"] })
+            },
+            getBundledPackageOverridePath: commandScript("getBundledPackageOverridePath").runInNewContext({
+                nodeutil: { targetDir }, path
+            }),
+            U: pxt.Util,
+            nodeutil: { targetDir },
+            path,
+            process: { cwd: () => cwd },
+            fs: {
+                existsSync: (directory: string) => Object.prototype.hasOwnProperty.call(realPaths, directory),
+                realpathSync: (directory: string) => realPaths[directory] || directory
+            }
+        });
+        chai.expect(getLocalBundleId()).equals("hw---first");
+        cwd = realPaths[path.join(targetDir, "libs", "hw---second")];
+        chai.expect(getLocalBundleId()).equals("hw---second");
+        cwd = path.join(targetDir, "libs", "radio");
+        chai.expect(getLocalBundleId()).equals("radio");
+        cwd = path.join(targetDir, "libs", "core");
+        chai.expect(getLocalBundleId()).equals("core");
+        cwd = path.join(targetDir, "node_modules", "pxt-common-packages", "libs", "core");
+        chai.expect(getLocalBundleId()).equals("core");
+        cwd = path.resolve("projects", "radio");
+        chai.expect(getLocalBundleId()).equals(undefined);
+        cwd = path.join(targetDir, "libs", "sampleprj");
+        chai.expect(getLocalBundleId()).equals(undefined);
+    });
+
+    it("passes canonical library IDs from target iteration independently of package names", async () => {
+        const targetDir = path.resolve("test-target");
+        let cwd = targetDir;
+        class RootHost {
+            constructor(public rootBundleId?: string) {}
+        }
+        const forEach: (
+            callback: (pkg: pxt.MainPackage, directory: string) => Promise<void>, includeProjects: boolean
+        ) => Promise<void> = commandScript("forEachBundledPkgAsync").runInNewContext({
+            pxt: {
+                appTarget: { bundleddirs: ["libs/hw---first", "libs/hw---second"] },
+                MainPackage: pxt.MainPackage,
+                debug: () => {}
+            },
+            Host: RootHost,
+            getBundledPackageOverridePath: commandScript("getBundledPackageOverridePath").runInNewContext({
+                nodeutil: { targetDir }, path
+            }),
+            mainPkg: undefined,
+            nodeutil: { targetDir, allFiles: () => ["libs/sampleprj"] },
+            path,
+            U: pxt.Util,
+            process: { cwd: () => cwd, chdir: (directory: string) => { cwd = directory; } }
+        });
+        const identities: (string | undefined)[] = [];
+        await forEach(async pkg => { identities.push(pkg.host().rootBundleId); }, true);
+        chai.expect(identities).deep.equals(["hw---first", "hw---second", undefined]);
+        chai.expect(cwd).equals(targetDir);
+    });
+
+    it("loads bundled targets without test-only dependencies", async () => {
+        const previousTarget = pxt.appTarget;
+        const previousVariant = pxt.appTargetVariant;
+        const previousPackagesConfig = pxt.packagesConfigAsync;
+        let installed = false;
+        const files: pxt.Map<string> = {
+            "pxt.json": JSON.stringify({
+                name: "library", files: [], dependencies: {}, testFiles: ["test.ts"],
+                testDependencies: { optional: "*" }
+            }),
+            "test.ts": "// tests",
+            "pxt_modules/optional/pxt.json": JSON.stringify({ name: "optional", files: [], dependencies: {} })
+        };
+        const host: pxt.Host = {
+            readFile: (pkg, filename) => pkg.id == "this" ? files[filename] :
+                installed ? files["pxt_modules/" + pkg.id + "/" + filename] : undefined,
+            writeFile: () => {},
+            downloadPackageAsync: async () => { throw new Error("Unexpected package download"); },
+            getHexInfoAsync: async () => { throw new Error("Unexpected native compilation"); },
+            cacheStoreAsync: async () => {},
+            cacheGetAsync: async () => undefined
+        };
+        const stop = new Error("Finished target loading");
+        try {
+            pxt.appTargetVariant = undefined;
+            pxt.packagesConfigAsync = async () => ({});
+            pxt.setAppTarget({
+                id: "test", name: "Test", corepkg: "core", bundleddirs: [],
+                bundledpkgs: { optional: { "pxt.json": files["pxt_modules/optional/pxt.json"] } },
+                compile: { isNative: false, hasHex: false, switches: {} },
+                appTheme: {}, blocksprj: undefined, tsprj: undefined, versions: { target: "1.0.0" }
+            });
+            const pkg = new pxt.MainPackage(host);
+            const command: (native: boolean, sha: string) => Promise<void> =
+                commandScript("testForBuildTargetAsync").runInNewContext({
+                    mainPkg: pkg,
+                    copyCommonFiles: () => { throw stop; }
+                });
+            await expectRejected(command(false, undefined), stop.message);
+            chai.expect(pkg.resolveDep("optional")).equals(null);
+            installed = true;
+            const project = new pxt.MainPackage(host);
+            await project.loadAsync();
+            chai.expect(project.resolveDep("optional").isLoaded).equals(true);
+            chai.expect(project.getFiles()).includes("test.ts");
+        } finally {
+            pxt.packagesConfigAsync = previousPackagesConfig;
+            if (previousTarget) pxt.setAppTarget(previousTarget);
+            else pxt.appTarget = previousTarget;
+            pxt.appTargetVariant = previousVariant;
+        }
+    });
+
+    const buildTargetWithCloud = async (entry: string, bypassNative = false): Promise<void> => {
+        const previousTarget = pxt.appTarget;
+        const previousVariant = pxt.appTargetVariant;
+        const previousGetHexInfo = pxt.hexloader.getHexInfoAsync;
+        let cloudCalls = 0;
+        const bundle: pxt.Map<pxt.Map<string>> = {
+            core: {
+                "pxt.json": JSON.stringify({
+                    name: "core", binaryonly: true, files: ["core.c", "shims.d.ts", "dal.d.ts", "Makefile"],
+                    dependencies: { support: "*" }
+                }),
+                "core.c": "// core", "Makefile": "# make"
+            },
+            support: {
+                "pxt.json": JSON.stringify({ name: "support", files: ["support.mk"], dependencies: {} }),
+                "support.mk": "# support"
+            }
+        };
+        const target: pxt.TargetBundle = {
+            id: "test", name: "Test", corepkg: "core", bundleddirs: ["libs/core", "libs/support"], bundledpkgs: {},
+            compile: { isNative: false, hasHex: true, switches: {} },
+            compileService: { serviceId: "test", gittag: "v1", buildEngine: "dockermake" },
+            appTheme: {}, blocksprj: undefined, tsprj: undefined, versions: { target: "1.0.0" }
+        };
+        if (bypassNative) target.simulator = { dynamicBoardDefinition: true };
+        const stop = new Error("Finished native setup");
+        const noop = () => {};
+        const context = vm.createContext({
+            pxt, U: pxt.Util, path, process: { cwd: process.cwd, env: {} },
+            exports: {},
+            dirsToWatch: [],
+            mainPkg: undefined,
+            forceBuild: false, forceLocalBuild: false, forceCloudBuild: entry == "buildtarget",
+            useCompileServiceDocker: false,
+            shouldSkipNativeBuildAsync: async () => bypassNative,
+            readLocalPxTarget: () => target,
+            readJson: () => ({ name: "pxt-test", version: "1.0.0" }),
+            parseHwVariant: (): string | undefined => undefined,
+            updateDefaultProjects: noop, updateTOC: noop, updateColorThemes: noop,
+            lintJSONInDirectory: noop,
+            ciBuildInfoAsync: async () => ({ ci: "githubactions", branch: "test", pullRequest: true }),
+            simDir: () => "sim",
+            fs: {
+                existsSync: () => false,
+                readFileSync: () => { throw new Error("No offline hex cache"); }
+            },
+            nodeutil: {
+                targetDir: process.cwd(),
+                mkdirP: noop,
+                readPkgConfig: (): pxt.PackageConfig => ({
+                    name: "core", files: [], dependencies: {}, core: true, additionalFilePaths: []
+                })
+            },
+            buildWebStringsAsync: async () => {},
+            internalGenDocsAsync: async () => {
+                chai.expect(pxt.getUnpatchedAppTarget().bundledpkgs).deep.equals(bundle);
+                bundle.core["shims.d.ts"] = "// regenerated declarations";
+                bundle.core["dal.d.ts"] = "declare const enum DAL {\n VALUE = 1,\n}";
+            },
+            forEachBundledPkgAsync: async (callback: (
+                pkg: Pick<pxt.MainPackage, "filesToBePublishedAsync">, directory: string
+            ) => Promise<void>) => {
+                for (const id of ["core", "support"]) {
+                    let published = false;
+                    await callback({
+                        filesToBePublishedAsync: async (allowPrivate, external, includeBuildFiles, allowMissingGeneratedFiles) => {
+                            published = true;
+                            chai.expect(includeBuildFiles).equals(true);
+                            chai.expect(allowMissingGeneratedFiles).equals(bundle.core["shims.d.ts"] == null);
+                            chai.expect(pxt.getUnpatchedAppTarget().bundledpkgs).deep.equals({});
+                            return bundle[id];
+                        }
+                    }, "libs/" + id);
+                    if (bypassNative && !published) throw stop;
+                }
+            },
+            testForBuildTargetAsync: async (useNative: boolean, _sha: string, skipNativeBuild: boolean) => {
+                chai.expect(useNative).equals(true);
+                chai.expect(skipNativeBuild).equals(bypassNative);
+                const snapshot = pxt.getUnpatchedAppTarget();
+                chai.expect(snapshot.bundledpkgs).deep.equals(bundle);
+                chai.expect(snapshot.bundledpkgs.core["shims.d.ts"]).equals("// regenerated declarations");
+                const files: pxt.Map<string> = {
+                    ...bundle.core,
+                    "pxt_modules/support/pxt.json": bundle.support["pxt.json"]
+                };
+                const Host: new (id: string) => pxt.Host = context.Host;
+                const host = new Host("core");
+                host.readFile = (pkg, filename) =>
+                    files[(pkg.id == "this" ? "" : "pxt_modules/" + pkg.id + "/") + filename];
+                host.writeFile = noop;
+                const pkg = new pxt.MainPackage(host);
+                pkg.isLoaded = true;
+                pkg.ignoreTests = true;
+                pkg.loadConfig(true);
+                const support = new pxt.Package("support", "embed:support", pkg, pkg, "support");
+                pkg.deps.support = support;
+                support.isLoaded = true;
+                support.loadConfig(true);
+                context.mainPkg = pkg;
+                const options = await pkg.getCompileOptionsAsync({
+                    ...pkg.getTargetOptions(), isNative: useNative && !skipNativeBuild, keepCppFiles: true
+                });
+                chai.expect(options.extinfo.generatedFiles["/Makefile"]).equals("# make");
+                chai.expect(options.extinfo.generatedFiles["/support.mk"]).equals("# support");
+                if (bypassNative) {
+                    chai.expect(options.extinfo.hexinfo).equals(null);
+                    return { options };
+                }
+                chai.expect(options.extinfo.hexinfo.hex).deep.equals([":cloud"]);
+                throw stop;
+            }
+        });
+        context.checkNativeBuildContext = commandScript("checkNativeBuildContext").runInContext(context);
+        context.Host = commandScript("Host").runInContext(context);
+        context.parseBuildInfo = commandScript("parseBuildInfo").runInContext(context);
+        context.internalBuildTargetAsync = commandScript("buildTargetCoreAsync").runInContext(context);
+        const command: () => Promise<void> =
+            commandScript(entry == "buildtarget" ? "buildTargetAsync" : "ciAsync").runInContext(context);
+        let error: Error;
+        try {
+            pxt.appTargetVariant = undefined;
+            pxt.setAppTarget(target);
+            pxt.hexloader.getHexInfoAsync = async (_host, info) => {
+                cloudCalls++;
+                chai.expect(context.forceLocalBuild).equals(false);
+                chai.expect(context.forceCloudBuild).equals(true);
+                const request = JSON.parse(
+                    Buffer.from(info.projectCompileData, "base64").toString("utf8")
+                ) as pxt.cpp.CompileExtProjectReq;
+                chai.expect(request.rootBundleId).equals("core");
+                chai.expect(request.files.Makefile).equals(undefined);
+                chai.expect(request.files["pxt_modules/support/support.mk"]).equals(undefined);
+                const result = pxt.cpp.getExtensionInfo(request.files, pxt.getUnpatchedAppTarget(), request.variant, {
+                    cache: {}, logger: { debug: noop, log: noop },
+                    perf: { measureStart: noop, measureEnd: noop }
+                }, request.compileSwitches, request.rootBundleId);
+                chai.expect(result.sha).equals(info.sha);
+                chai.expect(result.compileData).equals(info.compileData);
+                return { hex: [":cloud"] };
+            };
+            await command();
+        } catch (e) {
+            error = e;
+        } finally {
+            pxt.hexloader.getHexInfoAsync = previousGetHexInfo;
+            if (previousTarget) pxt.setAppTarget(previousTarget);
+            else pxt.appTarget = previousTarget;
+            pxt.appTargetVariant = previousVariant;
+        }
+        chai.expect(error).equals(stop);
+        chai.expect(cloudCalls).equals(bypassNative ? 0 : 1);
+    };
+
+    for (const entry of ["buildtarget", "githubactions"]) {
+        it(`refreshes bundled libraries before cloud native compilation during ${entry}`, () => buildTargetWithCloud(entry));
+        it(`bypasses native compilation and HEX cache generation during ${entry} only when requested`,
+            () => buildTargetWithCloud(entry, true));
+    }
+
+    it("still reports compiler failures when native builds and API caching are disabled", async () => {
+        let compilations = 0;
+        const command: (native: boolean, sha: string, skipNative: boolean) => Promise<void> =
+            commandScript("testForBuildTargetAsync").runInNewContext({
+                U: pxt.Util,
+                mainPkg: {
+                    loadAsync: async () => {},
+                    getTargetOptions: () => ({ hasHex: true, isNative: true }),
+                    getCompileOptionsAsync: async (target: pxtc.CompileTarget) => ({ target, fileSystem: {} })
+                },
+                pxt: {
+                    appTarget: { versions: { pxt: "1.0.0" }, appTheme: { disableAPICache: true } }
+                },
+                pxtc: {
+                    U: pxt.Util,
+                    compile: (opts: pxtc.CompileOptions): Pick<pxtc.CompileResult, "success" | "diagnostics"> => {
+                        compilations++;
+                        chai.expect(opts.target.isNative).equals(false);
+                        return { success: false, diagnostics: [] };
+                    }
+                },
+                copyCommonFiles: () => {}, setBuildEngine: () => {}, reportDiagnostics: () => {}
+            });
+        await expectRejected(command(true, undefined, true), "Compiler test failed");
+        chai.expect(compilations).equals(1);
+    });
+
+    it("uses only the saved root library scripts and leaves the target unchanged", async () => {
+        const previousTarget = pxt.appTarget;
+        const previousVariant = pxt.appTargetVariant;
+        try {
+            for (const saved of [false, true]) {
+                const files: pxt.Map<string> = {
+                    "pxt.json": JSON.stringify({
+                        name: "hw", binaryonly: true, dependencies: {},
+                        files: ["source.cpp", "shims.d.ts", "enums.d.ts", "Makefile", "part.mk", "conditional.mk"],
+                        fileDependencies: { "conditional.mk": "feature" }
+                    }),
+                    "source.cpp": "namespace test {\n/** Test function. */\n//% block\nvoid run() {}\n}\n",
+                    "Makefile": "# local make",
+                    "part.mk": "# local fragment",
+                    "conditional.mk": "# conditional fragment"
+                };
+                const target: pxt.TargetBundle = {
+                    id: "test", name: "Test", corepkg: "core", bundleddirs: ["libs/hw---first"], bundledpkgs: {},
+                    compile: { isNative: false, hasHex: false, switches: {} },
+                    compileService: { serviceId: "test", gittag: "v1", buildEngine: "dockermake" },
+                    appTheme: {}, blocksprj: undefined, tsprj: undefined, versions: { target: "1.0.0" }
+                };
+                if (saved) {
+                    target.bundledpkgs["hw---first"] = {
+                        "pxt.json": files["pxt.json"], "Makefile": "# old make", "part.mk": "# old fragment"
+                    };
+                    const variant: pxt.TargetBundle = pxt.Util.clone(target);
+                    variant.compile.switches.profile = true;
+                    variant.bundledpkgs["hw---first"]["Makefile"] = "# variant make";
+                    target.variants = { board: variant };
+                }
+                pxt.appTargetVariant = saved ? "board" : undefined;
+                pxt.setAppTarget(target);
+                pxt.reloadAppTargetVariant();
+                const snapshot = JSON.stringify(pxt.getUnpatchedAppTarget());
+                const host: pxt.Host = {
+                    rootBundleId: "hw---first",
+                    readFile: (_pkg, filename) => files[filename],
+                    writeFile: (_pkg, filename, content) => { files[filename] = content; },
+                    downloadPackageAsync: async () => { throw new Error("Unexpected package download"); },
+                    getHexInfoAsync: async () => undefined,
+                    cacheStoreAsync: async () => {},
+                    cacheGetAsync: async () => undefined
+                };
+                const pkg = new pxt.MainPackage(host);
+                pkg.isLoaded = true;
+                pkg.loadConfig(true);
+                if (!saved) {
+                    await expectRejected(pkg.getCompileOptionsAsync(), "not in the target bundle");
+                    continue;
+                }
+                const first = await pkg.getCompileOptionsAsync({
+                    ...pkg.getTargetOptions(), isNative: true, keepCppFiles: true
+                });
+                chai.expect(first.extinfo.generatedFiles["/Makefile"]).equals("# variant make");
+                chai.expect(first.extinfo.generatedFiles["/part.mk"]).equals("# old fragment");
+                chai.expect(first.extinfo.generatedFiles["/conditional.mk"]).equals(undefined);
+                chai.expect(files["shims.d.ts"]).contains("function run()");
+                files["Makefile"] = "# updated local make";
+                files["part.mk"] = "# updated local fragment";
+                const second = await pkg.getCompileOptionsAsync({
+                    ...pkg.getTargetOptions(), isNative: true, keepCppFiles: true
+                });
+                chai.expect(second.extinfo.generatedFiles["/Makefile"]).equals("# variant make");
+                chai.expect(second.extinfo.generatedFiles["/part.mk"]).equals("# old fragment");
+                chai.expect(second.extinfo.sha).equals(first.extinfo.sha);
+                chai.expect(second.extinfo.projectCompileData).equals(first.extinfo.projectCompileData);
+                chai.expect(second.extinfo.generatedFiles["/pxtapp/pxtconfig.h"].includes("#define PXT_PROFILE 1")).equals(saved);
+                chai.expect(JSON.stringify(pxt.getUnpatchedAppTarget())).equals(snapshot);
+                const request = JSON.parse(
+                    Buffer.from(second.extinfo.projectCompileData, "base64").toString("utf8")
+                ) as pxt.cpp.CompileExtProjectReq;
+                chai.expect(request.rootBundleId).equals("hw---first");
+                for (const filename of ["Makefile", "part.mk", "conditional.mk"])
+                    chai.expect(request.files[filename], filename).equals(undefined);
+                delete files["conditional.mk"];
+                await pkg.getCompileOptionsAsync();
+
+                delete files["part.mk"];
+                await pkg.getCompileOptionsAsync();
+                host.rootBundleId = undefined;
+                const project = await pkg.getCompileOptionsAsync({
+                    ...pkg.getTargetOptions(), isNative: true, keepCppFiles: true
+                });
+                chai.expect(project.extinfo.generatedFiles["/Makefile"]).equals(undefined);
+                chai.expect(project.extinfo.generatedFiles["/part.mk"]).equals(undefined);
+                chai.expect(project.extinfo.extensionFiles["/pxtapp/this/source.cpp"]).equals(files["source.cpp"]);
+            }
+        } finally {
+            if (previousTarget) pxt.setAppTarget(previousTarget);
+            else pxt.appTarget = previousTarget;
+            pxt.appTargetVariant = previousVariant;
+        }
+    });
+
+    it("serializes verified local dependency identities without refreshing bundled scripts", async () => {
+        const previousTarget = pxt.appTarget;
+        const previousVariant = pxt.appTargetVariant;
+        const targetDir = path.resolve("test-target");
+        const projectDir = path.join(targetDir, "libs", "project");
+        const libraryDir = path.join(targetDir, "libs", "board---first");
+        const linkedDir = path.join(targetDir, "libs", "linked-board");
+        const untrustedDir = path.join(targetDir, "untrusted", "board---first");
+        const realPaths: pxt.Map<string> = {
+            [projectDir]: projectDir, [libraryDir]: libraryDir,
+            [linkedDir]: libraryDir, [untrustedDir]: untrustedDir
+        };
+        const files: pxt.Map<string> = {
+            "pxt.json": JSON.stringify({
+                name: "project", binaryonly: true, files: [],
+                dependencies: { board: "file:../linked-board", untrusted: "file:../../untrusted/board---first", feature: "*" }
+            }),
+            "pxt_modules/board/pxt.json": JSON.stringify({
+                name: "board", dependencies: {}, files: ["source.cpp", "Makefile", "part.mk", "optional.mk"],
+                testFiles: ["test.mk"], fileDependencies: { "optional.mk": "!feature---board" }
+            }),
+            "pxt_modules/board/source.cpp": "// local source",
+            "pxt_modules/board/Makefile": "# make",
+            "pxt_modules/board/part.mk": "# local fragment",
+            "pxt_modules/untrusted/pxt.json": JSON.stringify({
+                name: "untrusted", dependencies: {}, files: ["untrusted.c", "part.mk"]
+            }),
+            "pxt_modules/untrusted/untrusted.c": "// untrusted native source",
+            "pxt_modules/untrusted/part.mk": "# untrusted build file",
+            "pxt_modules/feature/pxt.json": JSON.stringify({
+                name: "feature---board", dependencies: {}, files: []
+            })
+        };
+        const target: pxt.TargetBundle = {
+            id: "test", name: "Test", corepkg: "core", bundleddirs: ["libs/board---first"],
+            bundledpkgs: {
+                board: { "pxt.json": files["pxt_modules/board/pxt.json"], "Makefile": "# generic" },
+                "board---first": {
+                    "pxt.json": files["pxt_modules/board/pxt.json"], "Makefile": "# make", "part.mk": "# old fragment"
+                }
+            },
+            compile: { isNative: false, hasHex: false, switches: {} },
+            compileService: { serviceId: "test", gittag: "v1", buildEngine: "dockermake" },
+            appTheme: {}, blocksprj: undefined, tsprj: undefined, versions: { target: "1.0.0" }
+        };
+        const other = pxt.Util.clone(target);
+        other.id = "other";
+        target.variants = { other };
+        const getLocalBundleId: (directory: string) => string =
+            commandScript("getLocalBundleId").runInNewContext({
+                pxt, U: pxt.Util, path, process: { cwd: () => projectDir },
+                nodeutil: { targetDir },
+                fs: {
+                    existsSync: (directory: string) => Object.prototype.hasOwnProperty.call(realPaths, directory),
+                    realpathSync: (directory: string) => realPaths[directory]
+                },
+                getBundledPackageOverridePath: commandScript("getBundledPackageOverridePath").runInNewContext({
+                    nodeutil: { targetDir }, path
+                })
+            });
+        const Host: { prototype: { getBundledPackageId(pkg: pxt.Package): string | undefined } } =
+            commandScript("Host").runInNewContext({ pxt, U: pxt.Util, path, getLocalBundleId });
+        try {
+            pxt.appTargetVariant = undefined;
+            pxt.setAppTarget(target);
+            const snapshot = JSON.stringify(pxt.getUnpatchedAppTarget());
+            const host: pxt.Host & { resolve(pkg: pxt.Package, filename: string): string } = {
+                getBundledPackageId: pkg => Host.prototype.getBundledPackageId.call(host, pkg),
+                resolve: (pkg, filename) => path.resolve(projectDir, pkg.verArgument(), filename),
+                readFile: (pkg, filename) => files[(pkg.id == "this" ? "" : "pxt_modules/" + pkg.id + "/") + filename],
+                writeFile: () => {},
+                getHexInfoAsync: async () => undefined,
+                downloadPackageAsync: async () => { throw new Error("Unexpected package download"); },
+                cacheGetAsync: async () => undefined, cacheStoreAsync: async () => {}
+            };
+            const pkg = new pxt.MainPackage(host);
+            pkg.isLoaded = true;
+            pkg.ignoreTests = true;
+            pkg.loadConfig(true);
+            for (const id of Object.keys(pkg.config.dependencies)) {
+                const dep = new pxt.Package(id, pkg.config.dependencies[id], pkg, pkg, id);
+                pkg.deps[id] = dep;
+                dep.isLoaded = true;
+                dep.loadConfig(true);
+            }
+            chai.expect(host.getBundledPackageId(pkg)).equals(undefined);
+            chai.expect(host.getBundledPackageId(pkg.resolveDep("board"))).equals("board---first");
+            chai.expect(host.getBundledPackageId(pkg.resolveDep("untrusted"))).equals(undefined);
+            const options = { ...pkg.getTargetOptions(), isNative: true, keepCppFiles: true };
+            const first = await pkg.getCompileOptionsAsync(options);
+            chai.expect(first.extinfo.generatedFiles["/Makefile"]).equals("# make");
+            chai.expect(first.extinfo.generatedFiles["/part.mk"]).equals("# old fragment");
+            files["pxt_modules/board/part.mk"] = "# updated local fragment";
+            const second = await pkg.getCompileOptionsAsync(options);
+            chai.expect(second.extinfo.sha).equals(first.extinfo.sha);
+            chai.expect(second.extinfo.generatedFiles["/part.mk"]).equals("# old fragment");
+            chai.expect(JSON.stringify(pxt.getUnpatchedAppTarget())).equals(snapshot);
+            const request = JSON.parse(
+                Buffer.from(second.extinfo.projectCompileData, "base64").toString("utf8")
+            ) as pxt.cpp.CompileExtProjectReq;
+            chai.expect(JSON.parse(request.files["pxt.json"]).cppDependencies.board).equals("embed:board---first");
+            chai.expect(request.files["pxt_modules/board/part.mk"]).equals(undefined);
+            chai.expect(request.files["pxt_modules/untrusted/part.mk"]).equals(undefined);
+            const backend = pxt.cpp.getExtensionInfo(request.files, target, request.variant, {
+                cache: {}, logger: { debug: () => {}, log: () => {} },
+                perf: { measureStart: () => {}, measureEnd: () => {} }
+            }, request.compileSwitches, request.rootBundleId);
+            chai.expect(backend.generatedFiles["/part.mk"]).equals("# old fragment");
+            chai.expect(backend.compileData).equals(second.extinfo.compileData);
+            chai.expect(backend.sha).equals(second.extinfo.sha);
+            files["pxt_modules/board/source.cpp"] = "// changed local source";
+            const third = await pkg.getCompileOptionsAsync(options);
+            chai.expect(third.extinfo.sha).not.equals(second.extinfo.sha);
+            pxt.appTargetVariant = "other";
+            pxt.reloadAppTargetVariant();
+            const variant = await pkg.getCompileOptionsAsync(options);
+            chai.expect(variant.extinfo.generatedFiles["/part.mk"]).equals("# old fragment");
+            delete pxt.appTarget.bundledpkgs["board---first"];
+            await expectRejected(pkg.getCompileOptionsAsync(options), "Rebuild the target bundle first");
+        } finally {
+            if (previousTarget) pxt.setAppTarget(previousTarget);
+            else pxt.appTarget = previousTarget;
+            pxt.appTargetVariant = previousVariant;
+        }
+    });
+
+    it("allows cloud builds of bundled libraries while rejecting unsupported local script changes", () => {
+        for (const [mode, expected] of [
+            ["cloud", undefined], ["edited", "Rebuild the target bundle first"],
+            ["missing", "not in the generated target bundle"], ["unbundled", "not supported"], ["current", undefined]
+        ]) {
+            const host: pxt.Host = {
+                getBundledPackageId: () => mode == "unbundled" ? undefined : "board",
+                readFile: (_pkg, filename) => filename == "Makefile" ? mode == "edited" ? "# edited" : "# saved" : undefined,
+                writeFile: () => {},
+                getHexInfoAsync: async () => undefined,
+                downloadPackageAsync: async () => {},
+                cacheGetAsync: async () => undefined, cacheStoreAsync: async () => {}
+            };
+            const pkg = new pxt.MainPackage(host);
+            pkg.config = { name: "board", dependencies: {}, files: ["Makefile", "optional.mk"], testFiles: ["test.mk"] };
+            const check: (pkg: pxt.MainPackage, host: pxt.Host) => void =
+                commandScript("checkNativeBuildContext").runInNewContext({
+                    pxt: {
+                        getUnpatchedAppTarget: () => ({
+                            bundledpkgs: mode == "missing" ? {} : { board: { Makefile: "# saved" } }
+                        }),
+                        packageUtils: pxt.packageUtils
+                    },
+                    U: pxt.Util, forceLocalBuild: mode != "cloud"
+                });
+            if (expected) chai.expect(() => check(pkg, host), mode).throws(expected);
+            else check(pkg, host);
+        }
+    });
+
+    it("checks CLI support before cache hits and never uses offline cloud output for forced local builds", async () => {
+        for (const mode of ["cloud", "local", "cached", "unsupported"]) {
+            let cloudCalls = 0;
+            let localCalls = 0;
+            let cacheReads = 0;
+            const hex = { hex: [":test"] };
+            const Host: new () => {
+                getHexInfoAsync(info: pxtc.ExtensionInfo): Promise<pxtc.HexInfo>;
+                queue: { enqueue(): Promise<pxtc.HexInfo> };
+            } = commandScript("Host").runInNewContext({
+                pxt: {
+                    Util: pxt.Util, options: {}, debug: () => {},
+                    hexloader: { getHexInfoAsync: async () => { cloudCalls++; return hex; } }
+                },
+                process: { env: {} }, path, nodeutil: { targetDir: "." }, mainPkg: undefined,
+                checkNativeBuildContext: () => {
+                    if (mode == "unsupported") throw new Error("Rebuild the target bundle first");
+                },
+                forceBuild: false, forceLocalBuild: mode == "local", forceCloudBuild: true, useCompileServiceDocker: false,
+                fs: { readFileSync: () => {
+                    cacheReads++;
+                    if (mode == "cached" || mode == "local") return ":test";
+                    throw new Error("Not cached");
+                } }
+            });
+            const host = new Host();
+            host.queue = { enqueue: async () => { localCalls++; return hex; } };
+            const info: pxtc.ExtensionInfo = {
+                functions: [], generatedFiles: {}, extensionFiles: {}, sha: "test", compileData: "",
+                shimsDTS: "", enumsDTS: "", onlyPublic: false
+            };
+            if (mode == "unsupported") {
+                await expectRejected(Promise.resolve().then(() => host.getHexInfoAsync(info)), "Rebuild the target bundle first");
+            } else await host.getHexInfoAsync(info);
+            chai.expect(cloudCalls, mode).equals(mode == "cloud" ? 1 : 0);
+            chai.expect(localCalls, mode).equals(mode == "local" ? 1 : 0);
+            chai.expect(cacheReads, mode).equals(mode == "local" || mode == "unsupported" ? 0 : 1);
+        }
     });
 });
 
