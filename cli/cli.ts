@@ -3471,14 +3471,17 @@ function getLocalBundleId(directory = process.cwd()): string | undefined {
     return bundledDirectory && path.basename(bundledDirectory);
 }
 
-function checkNativeBuildContext(mainPkg: pxt.MainPackage, host: Host): void {
+function checkNativeBuildContext(mainPkg: pxt.MainPackage, host: Host, variant?: string): void {
+    const baseTarget = pxt.getUnpatchedAppTarget();
+    const target = pxt.getAppTargetVariant(baseTarget, variant || pxt.appTargetVariant);
     // Variants may intentionally replace scripts; compare source files with the saved base bundle.
-    const bundles = pxt.getUnpatchedAppTarget().bundledpkgs || {};
+    const bundles = baseTarget.bundledpkgs || {};
     for (const pkg of mainPkg.sortedDeps(true)) {
+        const buildFiles = pkg.getFiles(target).filter(pxt.packageUtils.isBuildFile);
+        if (!buildFiles.length) continue;
         const id = host.getBundledPackageId(pkg);
-        const buildFiles = pkg.config.files.concat(pkg.config.testFiles || []).filter(pxt.packageUtils.isBuildFile);
         if (!id) {
-            if (pkg.verProtocol() == "file" && buildFiles.length)
+            if (pkg.verProtocol() == "file")
                 U.userError(`Local build files in ${pkg.id} are not supported by the CLI. Add them to a target bundle instead.`);
             continue;
         }
@@ -3501,15 +3504,9 @@ class Host
 
     constructor(private readonly rootLibraryId?: string) {}
 
-    get rootBundleId(): string | undefined {
-        return this.rootLibraryId ?? getLocalBundleId();
-    }
-
     getBundledPackageId(pkg: pxt.Package): string | undefined {
-        const id = pkg.level == 0 ? this.rootBundleId :
+        const id = pkg.level == 0 ? (this.rootLibraryId ?? getLocalBundleId()) :
             pkg.verProtocol() == "file" && getLocalBundleId(path.dirname(path.resolve(this.resolve(pkg, pxt.CONFIG_NAME))));
-        if (id && !U.lookup(pxt.appTarget.bundledpkgs || {}, id))
-            U.userError(`Target library ${id} is not in the generated target bundle. Rebuild the target bundle first.`);
         return id || undefined;
     }
 
@@ -3588,8 +3585,8 @@ class Host
             nodeutil.writeFileSync(p, contents, { encoding: "utf8" })
     }
 
-    getHexInfoAsync(extInfo: pxtc.ExtensionInfo): Promise<pxtc.HexInfo> {
-        checkNativeBuildContext(mainPkg, this);
+    getHexInfoAsync(extInfo: pxtc.ExtensionInfo, mainPkg: pxt.MainPackage): Promise<pxtc.HexInfo> {
+        checkNativeBuildContext(mainPkg, this, extInfo.appVariant);
         if (process.env["PXT_LOCAL_DOCKER_TEST"] === "yes") {
             const compileReq = JSON.parse(Buffer.from(extInfo.compileData, "base64").toString("utf8"))
             const mappedFiles =

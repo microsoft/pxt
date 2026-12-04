@@ -894,11 +894,11 @@ namespace pxt {
         }
 
         static depWarnings: Map<boolean> = {}
-        getFiles(): string[] {
+        getFiles(target: AppTarget = pxt.appTarget): string[] {
             return packageUtils.getConfigFiles(
                 this.config,
                 this.level == 0 && !this.ignoreTests,
-                pxt.appTarget,
+                target,
                 id => {
                     const dep = this.parent.resolveDep(id);
                     return !!dep && !dep.cppOnly;

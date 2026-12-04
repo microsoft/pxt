@@ -1011,6 +1011,7 @@ describe("target bundle preparation", () => {
             const check: (pkg: pxt.MainPackage, host: pxt.Host) => void =
                 commandScript("checkNativeBuildContext").runInNewContext({
                     pxt: {
+                        getAppTargetVariant: pxt.getAppTargetVariant,
                         getUnpatchedAppTarget: () => ({
                             bundledpkgs: mode == "missing" ? {} : { board: { Makefile: "# saved" } }
                         }),
@@ -1021,6 +1022,109 @@ describe("target bundle preparation", () => {
             if (expected) chai.expect(() => check(pkg, host), mode).throws(expected);
             else check(pkg, host);
         }
+    });
+
+    it("validates conditional scripts only when their runtime dependency is present", () => {
+        const host: pxt.Host = {
+            getBundledPackageId: () => "board",
+            readFile: () => "# edited",
+            writeFile: () => {},
+            getHexInfoAsync: async () => undefined,
+            downloadPackageAsync: async () => {},
+            cacheGetAsync: async () => undefined, cacheStoreAsync: async () => {}
+        };
+        const pkg = new pxt.MainPackage(host);
+        pkg.config = {
+            name: "board", dependencies: {}, files: ["source.cpp", "optional.mk"],
+            fileDependencies: { "optional.mk": "feature" }
+        };
+        const check: (pkg: pxt.MainPackage, host: pxt.Host) => void =
+            commandScript("checkNativeBuildContext").runInNewContext({
+                pxt: {
+                    getAppTargetVariant: pxt.getAppTargetVariant,
+                    getUnpatchedAppTarget: () => ({ bundledpkgs: { board: { "optional.mk": "# saved" } } }),
+                    packageUtils: pxt.packageUtils
+                },
+                U: pxt.Util
+            });
+        check(pkg, host);
+        const feature = new pxt.Package("feature", "*", pkg, pkg, "feature");
+        feature.config = { name: "feature", dependencies: {}, files: [] };
+        pkg.config.dependencies.feature = "*";
+        pkg.deps.feature = feature;
+        chai.expect(() => check(pkg, host)).throws("Local build file board/optional.mk differs");
+        feature.cppOnly = true;
+        check(pkg, host);
+    });
+
+    it("validates root test scripts only when tests are enabled and never validates dependency tests", () => {
+        const host: pxt.Host = {
+            getBundledPackageId: () => "board",
+            readFile: () => "# edited",
+            writeFile: () => {},
+            getHexInfoAsync: async () => undefined,
+            downloadPackageAsync: async () => {},
+            cacheGetAsync: async () => undefined, cacheStoreAsync: async () => {}
+        };
+        const pkg = new pxt.MainPackage(host);
+        pkg.config = { name: "board", dependencies: {}, files: ["source.cpp"], testFiles: ["test.mk"] };
+        const check: (pkg: pxt.MainPackage, host: pxt.Host) => void =
+            commandScript("checkNativeBuildContext").runInNewContext({
+                pxt: {
+                    getAppTargetVariant: pxt.getAppTargetVariant,
+                    getUnpatchedAppTarget: () => ({ bundledpkgs: { board: { "test.mk": "# saved" } } }),
+                    packageUtils: pxt.packageUtils
+                },
+                U: pxt.Util
+            });
+        pkg.ignoreTests = true;
+        check(pkg, host);
+        pkg.ignoreTests = false;
+        chai.expect(() => check(pkg, host)).throws("Local build file board/test.mk differs");
+        const project = new pxt.MainPackage(host);
+        project.config = { name: "project", dependencies: { board: "*" }, files: [] };
+        const dependency = new pxt.Package("board", "*", project, project, "board");
+        dependency.config = pkg.config;
+        project.deps.board = dependency;
+        check(project, host);
+    });
+
+    it("selects scripts for the requested native variant without changing the active target", () => {
+        const host: pxt.Host = {
+            getBundledPackageId: () => "board",
+            readFile: () => "# edited",
+            writeFile: () => {},
+            getHexInfoAsync: async () => undefined,
+            downloadPackageAsync: async () => {},
+            cacheGetAsync: async () => undefined, cacheStoreAsync: async () => {}
+        };
+        const pkg = new pxt.MainPackage(host);
+        pkg.config = {
+            name: "board", dependencies: {}, files: ["source.cpp", "variant.mk"],
+            fileDependencies: { "variant.mk": "target:other" }
+        };
+        const target = {
+            id: "base", bundledpkgs: { board: { "variant.mk": "# saved" } },
+            variants: { base: { id: "base" }, other: { id: "other" } }
+        };
+        const activeTarget = pxt.appTarget;
+        const snapshot = JSON.stringify(target);
+        const context = {
+            getAppTargetVariant: pxt.getAppTargetVariant,
+            getUnpatchedAppTarget: () => target,
+            appTargetVariant: "other",
+            packageUtils: pxt.packageUtils
+        };
+        const check: (pkg: pxt.MainPackage, host: pxt.Host, variant?: string) => void =
+            commandScript("checkNativeBuildContext").runInNewContext({ pxt: context, U: pxt.Util });
+        check(pkg, host, "base");
+        chai.expect(() => check(pkg, host, "other")).throws("Local build file board/variant.mk differs");
+        chai.expect(() => check(pkg, host)).throws("Local build file board/variant.mk differs");
+        context.appTargetVariant = "base";
+        check(pkg, host);
+        chai.expect(() => check(pkg, host, "other")).throws("Local build file board/variant.mk differs");
+        chai.expect(JSON.stringify(target)).equals(snapshot);
+        chai.expect(pxt.appTarget).equals(activeTarget);
     });
 
     it("skips native build-context checks for source-only libraries absent from the target bundle", () => {
@@ -1037,7 +1141,11 @@ describe("target bundle preparation", () => {
         pkg.config = { name: "new-board", files: ["source.cpp"], dependencies: {} };
         const check: (pkg: pxt.MainPackage, host: pxt.Host) => void =
             commandScript("checkNativeBuildContext").runInNewContext({
-                pxt: { getUnpatchedAppTarget: () => ({ bundledpkgs: {} }), packageUtils: pxt.packageUtils },
+                pxt: {
+                    getAppTargetVariant: pxt.getAppTargetVariant,
+                    getUnpatchedAppTarget: () => ({ bundledpkgs: {} }),
+                    packageUtils: pxt.packageUtils
+                },
                 U: pxt.Util
             });
         check(pkg, host);
@@ -1058,8 +1166,9 @@ describe("target bundle preparation", () => {
                     hexloader: { getHexInfoAsync: async () => { cloudCalls++; return hex; } }
                 },
                 process: { env: {} }, path, nodeutil: { targetDir: "." }, mainPkg: undefined,
-                checkNativeBuildContext: (pkg: pxt.MainPackage) => {
+                checkNativeBuildContext: (pkg: pxt.MainPackage, _host: pxt.Host, variant?: string) => {
                     chai.expect(pkg).equals(owner);
+                    chai.expect(variant).equals("other");
                     if (mode == "unsupported") throw new Error("Rebuild the target bundle first");
                 },
                 forceBuild: false, forceLocalBuild: mode == "local", forceCloudBuild: true, useCompileServiceDocker: false,
@@ -1074,7 +1183,7 @@ describe("target bundle preparation", () => {
             host.queue = { enqueue: async () => { localCalls++; return hex; } };
             const info: pxtc.ExtensionInfo = {
                 functions: [], generatedFiles: {}, extensionFiles: {}, sha: "test", compileData: "",
-                shimsDTS: "", enumsDTS: "", onlyPublic: false
+                shimsDTS: "", enumsDTS: "", onlyPublic: false, appVariant: "other"
             };
             if (mode == "unsupported") {
                 await expectRejected(Promise.resolve().then(() => host.getHexInfoAsync(info, owner)), "Rebuild the target bundle first");
