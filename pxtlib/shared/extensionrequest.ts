@@ -1,50 +1,38 @@
 namespace pxt.cpp {
     import U = pxtc.Util;
 
-    export interface CompileExtProjectReq {
-        files: Map<string>;
+    export interface CompileExtProjectReq extends packageUtils.ExtensionInfoOptions {
         target: string;
         variant: string;
         versions: { target: string; [key: string]: string };
         compileSwitches?: pxtc.CompileSwitches;
-       /**
-         * When building a target's bundled library, this property is used to store the
-         * folder name of the bundled package being compiled, which is in turn used by
-         * getExtensionInfo. This property should not be set for user projects.
-         */
-        rootBundleId?: string;
     }
 
     export function createExtensionInfoRequest(
-        files: Map<string>,
+        input: packageUtils.ExtensionInfoOptions,
         target: TargetBundle,
-        variant: string,
-        rootBundleId?: string
+        variant: string
     ): string {
         if (!target || !target.id || !target.versions?.target)
             U.userError("A target ID and version are required to create an extension info request.");
         const appTarget = getAppTargetVariant(target, variant);
-        packageUtils.getRootBundledPackage(appTarget.bundledpkgs, rootBundleId);
-        const packages = packageUtils.prepareExtensionPackages(files, appTarget, variant, message => pxt.log(message));
+        const packages = packageUtils.prepareExtensionPackages(input, appTarget, variant, message => pxt.log(message));
 
-        const requestFiles: Map<string> = {};
-        const nativeDependencies: Map<string> = {};
-        const forceUtf8 = !appTarget.compile.utf8 &&
-            packages.some(pkg => pkg.config.utf8);
+        const requestPackages: Map<packageUtils.ExtensionPackageInput> = Object.create(null);
         for (const pkg of packages) {
-            const { path, id, config: original, disabled } = pkg;
-            const packageFiles = pkg.files.filter(filename => filename == "dal.d.ts" ||
+            const { id, config: original } = pkg;
+            const packageFiles = pkg.selectedFiles.filter(filename => filename == "dal.d.ts" ||
                 /\.(h|cpp|c|S|s)$/.test(filename) || packageUtils.isBuildFile(filename));
             const nativeFiles = packageFiles.filter(filename => !packageUtils.isBuildFile(filename));
 
             const config: PackageConfig = {
-                name: path || rootBundleId ? original.name : "pxt-project",
+                name: id == input.rootId && pkg.nativeName == "this" ? "pxt-project" : original.name,
                 dependencies: {},
-                // Agent Note: keep selected build-file names, not contents; dependency flattening loses their guards.
                 files: packageFiles
             };
 
-            if (disabled) config.disablesVariants = [variant];
+            if (original.disablesVariants) config.disablesVariants = original.disablesVariants;
+            if (original.utf8 !== undefined) config.utf8 = original.utf8;
 
             if (original.yotta) {
                 const yotta = original.yotta;
@@ -58,28 +46,24 @@ namespace pxt.cpp {
             }
 
             if (original.codal) config.codal = original.codal;
-            if (path && !packageFiles.length && !disabled && !config.yotta && !config.codal) continue;
-            if (path) nativeDependencies[id] = pkg.bundleId ? "embed:" + pkg.bundleId : pkg.version;
-            requestFiles[path + "pxt.json"] = canonicalJson(config);
+            const files: Map<string> = Object.create(null);
             for (const filename of nativeFiles) {
-                if (files[path + filename] != null)
-                    requestFiles[path + filename] = files[path + filename];
+                const content = Object.prototype.hasOwnProperty.call(pkg.files, filename) ? pkg.files[filename] : undefined;
+                if (content != null) files[filename] = content;
             }
+            requestPackages[id] = {
+                config, files, source: pkg.source, nativeName: pkg.nativeName, bundleId: pkg.bundleId,
+                dependencies: pkg.dependencies, cppDependencies: pkg.cppDependencies
+            };
         }
 
-        // Flatten through cppDependencies so disabled transitive packages do not
-        // accidentally disable the root, and runtime membership is no longer needed.
-        const mainConfig = JSON.parse(requestFiles["pxt.json"]) as PackageConfig;
-        mainConfig.cppDependencies = nativeDependencies;
-        if (forceUtf8) mainConfig.utf8 = true;
-        requestFiles["pxt.json"] = canonicalJson(mainConfig);
         return canonicalJson({
-            files: requestFiles,
+            rootId: input.rootId,
+            packages: requestPackages,
             target: target.id,
             versions: target.versions as CompileExtProjectReq["versions"],
             variant: variant || "",
-            compileSwitches: appTarget.compile.switches,
-            rootBundleId
+            compileSwitches: appTarget.compile.switches
         } as CompileExtProjectReq);
     }
 
@@ -95,12 +79,11 @@ namespace pxt.cpp {
 
     export function injectProjectCompileData(
         extensionInfo: pxtc.ExtensionInfo,
-        files: Map<string>,
+        input: packageUtils.ExtensionInfoOptions,
         target: TargetBundle,
-        variant: string,
-        rootBundleId?: string
+        variant: string
     ): void {
-        const data = createExtensionInfoRequest(files, target, variant, rootBundleId);
+        const data = createExtensionInfoRequest(input, target, variant);
 
         extensionInfo.projectCompileData = ts.pxtc.encodeBase64(U.toUTF8(data));
         extensionInfo.projectCompileSha = ts.pxtc.BrowserImpl.sha256buffer(U.toUTF8Array(data));

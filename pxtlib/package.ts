@@ -1151,8 +1151,6 @@ namespace pxt {
             const disabledVariants = pxt.appTarget.disabledVariants;
 
             let shimsGenerated = false
-            const rootBundleId = this.host().getBundledPackageId?.(this) ?? this.host().rootBundleId;
-            const extensionFiles: Map<string> = {};
             let extensionTarget: TargetBundle;
             const extensionHost: cpp.ExtensionInfoHost = {
                 cache: extensionInfoCache,
@@ -1170,9 +1168,9 @@ namespace pxt {
                 try {
                     const compileVariant = variant || pxt.appTargetVariant;
                     res.target = pxt.getAppTargetVariant(extensionTarget, compileVariant).compile;
-                    einfo = cpp.getExtensionInfo(extensionFiles, extensionTarget, compileVariant, extensionHost, undefined, rootBundleId);
+                    einfo = cpp.getExtensionInfo(extensionInput, extensionTarget, compileVariant, extensionHost);
                     if (target.isNative) {
-                        cpp.injectProjectCompileData(einfo, extensionFiles, extensionTarget, compileVariant, rootBundleId);
+                        cpp.injectProjectCompileData(einfo, extensionInput, extensionTarget, compileVariant);
                     }
 
                     if (!shimsGenerated && (einfo.shimsDTS || einfo.enumsDTS)) {
@@ -1190,7 +1188,7 @@ namespace pxt {
 
                 einfo.appVariant = variant;
 
-                const inf = target.isNative ? await this.host().getHexInfoAsync(einfo) : null
+                const inf = target.isNative ? await this.host().getHexInfoAsync(einfo, this) : null
 
                 einfo = U.flatClone(einfo)
                 if (!target.keepCppFiles) {
@@ -1207,35 +1205,7 @@ namespace pxt {
             await this.loadAsync()
             this.loadConfig(true);
             extensionTarget = pxt.getUnpatchedAppTarget();
-            const packages = this.sortedDeps(true);
-            const versions: Map<string> = Object.create(null);
-            for (const pkg of packages) {
-                const bundleId = pkg == this ? rootBundleId : this.host().getBundledPackageId?.(pkg);
-                versions[pkg.id] = bundleId ? "embed:" + bundleId : pkg.version();
-            }
-            for (const pkg of packages) {
-                const prefix = pkg == this ? "" : "pxt_modules/" + pkg.id + "/";
-                const config = U.clone(pkg.config);
-                const resolveVersions = (deps: Map<string>): Map<string> => {
-                    const result: Map<string> = {};
-                    for (const id of Object.keys(deps || {})) {
-                        const dep = pkg.resolveDep(id);
-                        if (dep) result[id] = versions[dep.id];
-                    }
-                    return result;
-                };
-                config.dependencies = resolveVersions(pkg.dependencies());
-                config.cppDependencies = resolveVersions(config.cppDependencies);
-                // testDependencies are merged into the main dependencies by pkg.dependencies(), so
-                // it's safe to delete them from the config object here
-                delete config.testDependencies;
-                if (pkg != this || pkg.ignoreTests) {
-                    delete config.testFiles;
-                }
-                extensionFiles[prefix + pxt.CONFIG_NAME] = JSON.stringify(config);
-                for (const fn of config.files.concat(config.testFiles || []))
-                    extensionFiles[prefix + fn] = pkg.readFile(fn);
-            }
+            const extensionInput = cpp.createExtensionInfoOptions(this);
 
             opts.bannedCategories = this.resolveBannedCategories();
             pxt.debug(`building: ${this.sortedDeps().map(p => p.config?.name).join(", ")}`)

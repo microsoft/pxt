@@ -127,47 +127,37 @@ namespace pxt.cpp {
     }
 
     /**
-     * Generates native extension files from pxt.json and project files, with dependencies
-     * under pxt_modules/<directory>/. Dependencies resolve by directory, pxt.json name,
-     * or their prefix before "---".
+     * Generates native extension files from resolved packages with package-relative files.
+     * Original source provenance, native path names, and target bundle IDs are independent.
      * Build files like Makefile, *.mk, sdkconfig.defaults, and CMakeLists.txt are read from the target bundle.
      * Supplied compile switches replace the target's variant switches.
      *
-     * rootBundleId is only passed when compiling one of the packages bundled in the
-     * apptarget as the top-level package. The id passed here should match the folder
-     * name of that package in the target, which is not necessarily the same as the name
-     * in its pxt.json file. User projects should never supply a rootBundleId.
-     *
      * The target must not have variant overrides applied.
-     * @example getExtensionInfo(request.files, target, request.variant, host, request.compileSwitches, request.rootBundleId)
+     * @example getExtensionInfo(request, target, request.variant, host, request.compileSwitches)
      */
     export function getExtensionInfo(
-        files: Map<string>,
+        input: packageUtils.ExtensionInfoOptions,
         target: TargetBundle,
         variant: string,
         host: ExtensionInfoHost,
-        compileSwitches?: pxtc.CompileSwitches,
-        rootBundleId?: string
+        compileSwitches?: pxtc.CompileSwitches
     ): pxtc.ExtensionInfo {
         const appTarget = getAppTargetVariant(target, variant);
         if (compileSwitches) appTarget.compile.switches = { ...compileSwitches };
         const bundledPackages = appTarget.bundledpkgs || {};
-        const rootBundledFiles = packageUtils.getRootBundledPackage(bundledPackages, rootBundleId);
         const constsName = "dal.d.ts"
         let sourcePath = "/source/"
         let disabledDeps = ""
         const mainPkgDeps = packageUtils.prepareExtensionPackages(
-            files, appTarget, variant, message => host.logger.log(message)
+            input, appTarget, variant, message => host.logger.log(message)
         );
-        const mainPkg = mainPkgDeps.find(pkg => !pkg.path);
-        // Bundled Makefiles may refer to library paths; project display names are not native paths.
-        const mainNativeName = rootBundledFiles ? mainPkg.config.name : "this";
+        const mainPkg = mainPkgDeps.find(pkg => pkg.id == input.rootId);
         const readFile = (pkg: ExtensionPackage, name: string): string => {
             if (packageUtils.isBuildFile(name)) {
-                const bundledFiles = pkg.path ? pkg.bundleId && U.lookup(bundledPackages, pkg.bundleId) : rootBundledFiles;
+                const bundledFiles = pkg.bundleId && U.lookup(bundledPackages, pkg.bundleId);
                 return bundledFiles && U.lookup(bundledFiles, name);
             }
-            return files[pkg.path + name];
+            return Object.prototype.hasOwnProperty.call(pkg.files, name) ? pkg.files[name] : undefined;
         };
         const mainDeps: ExtensionPackage[] = [];
         for (let pkg of mainPkgDeps) {
@@ -199,13 +189,14 @@ namespace pxt.cpp {
             compile,
             compileService,
             mainConfig: mainPkg.config,
-            mainNativeName,
-            rootBundleId,
+            rootId: input.rootId,
             packages: mainDeps.map(pkg => ({
                 id: pkg.id,
                 config: pkg.config,
-                version: pkg.version,
-                files: pkg.files.filter(fn => fn == constsName ||
+                source: pkg.source,
+                nativeName: pkg.nativeName,
+                bundleId: pkg.bundleId,
+                files: pkg.selectedFiles.filter(fn => fn == constsName ||
                     /\.(h|cpp|c|S|s)$/.test(fn) || packageUtils.isBuildFile(fn))
                     .map(fn => [fn, readFile(pkg, fn)])
             }))
@@ -265,7 +256,7 @@ namespace pxt.cpp {
         }
 
         for (const pkg of mainDeps) {
-            if (pkg.files.indexOf(constsName) >= 0) {
+            if (pkg.selectedFiles.indexOf(constsName) >= 0) {
                 const src = readFile(pkg, constsName)
                 Util.assert(!!src, `${constsName} not found in ${pkg.id}`)
                 src.split(/\r?\n/).forEach(ln => {
@@ -276,7 +267,7 @@ namespace pxt.cpp {
                 })
             }
 
-            for (const fn of pkg.files) {
+            for (const fn of pkg.selectedFiles) {
                 if (packageUtils.isBuildFile(fn)) {
                     const src = readFile(pkg, fn)
                     if (src != null)
@@ -944,7 +935,7 @@ namespace pxt.cpp {
             let seenMain = false
 
             for (let pkg of mainDeps) {
-                const nativeName = pkg == mainPkg ? mainNativeName : pkg.config.name
+                const nativeName = pkg.nativeName
                 thisErrors = ""
                 parseJson(pkg)
                 if (pkg == mainPkg) {
@@ -961,8 +952,8 @@ namespace pxt.cpp {
                 // listed in invalid order...
                 const isHeaderFn = (fn: string) => U.endsWith(fn, ".h")
                 const ext = ".cpp"
-                const files = pkg.files.filter(isHeaderFn)
-                    .concat(pkg.files.filter(s => !isHeaderFn(s)))
+                const files = pkg.selectedFiles.filter(isHeaderFn)
+                    .concat(pkg.selectedFiles.filter(s => !isHeaderFn(s)))
                 for (let fn of files) {
                     const isHeader = isHeaderFn(fn)
                     if (isHeader || U.endsWith(fn, ext)) {
@@ -982,7 +973,7 @@ namespace pxt.cpp {
 
                         if (pkg == mainPkg)
                             res.onlyPublic = false
-                        const protocol = packageUtils.getVersionProtocol(pkg.version);
+                        const protocol = packageUtils.getVersionProtocol(pkg.source.version);
                         if (protocol && protocol != "pub" && protocol != "embed")
                             res.onlyPublic = false
                     }

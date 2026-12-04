@@ -436,7 +436,10 @@ describe("target bundle preparation", () => {
         const targetDir = path.resolve("test-target");
         let cwd = targetDir;
         class RootHost {
-            constructor(public rootBundleId?: string) {}
+            constructor(private readonly rootLibraryId?: string) {}
+            getBundledPackageId(pkg: pxt.Package): string | undefined {
+                return pkg.level == 0 ? this.rootLibraryId : undefined;
+            }
         }
         const forEach: (
             callback: (pkg: pxt.MainPackage, directory: string) => Promise<void>, includeProjects: boolean
@@ -457,7 +460,7 @@ describe("target bundle preparation", () => {
             process: { cwd: () => cwd, chdir: (directory: string) => { cwd = directory; } }
         });
         const identities: (string | undefined)[] = [];
-        await forEach(async pkg => { identities.push(pkg.host().rootBundleId); }, true);
+        await forEach(async pkg => { identities.push(pkg.host().getBundledPackageId?.(pkg)); }, true);
         chai.expect(identities).deep.equals(["hw---first", "hw---second", undefined]);
         chai.expect(cwd).equals(targetDir);
     });
@@ -649,13 +652,13 @@ describe("target bundle preparation", () => {
                 const request = JSON.parse(
                     Buffer.from(info.projectCompileData, "base64").toString("utf8")
                 ) as pxt.cpp.CompileExtProjectReq;
-                chai.expect(request.rootBundleId).equals("core");
-                chai.expect(request.files.Makefile).equals(undefined);
-                chai.expect(request.files["pxt_modules/support/support.mk"]).equals(undefined);
-                const result = pxt.cpp.getExtensionInfo(request.files, pxt.getUnpatchedAppTarget(), request.variant, {
+                chai.expect(request.packages[request.rootId].bundleId).equals("core");
+                chai.expect(request.packages[request.rootId].files.Makefile).equals(undefined);
+                chai.expect(request.packages.support.files["support.mk"]).equals(undefined);
+                const result = pxt.cpp.getExtensionInfo(request, pxt.getUnpatchedAppTarget(), request.variant, {
                     cache: {}, logger: { debug: noop, log: noop },
                     perf: { measureStart: noop, measureEnd: noop }
-                }, request.compileSwitches, request.rootBundleId);
+                }, request.compileSwitches);
                 chai.expect(result.sha).equals(info.sha);
                 chai.expect(result.compileData).equals(info.compileData);
                 return { hex: [":cloud"] };
@@ -792,7 +795,7 @@ describe("target bundle preparation", () => {
                 pxt.reloadAppTargetVariant();
                 const snapshot = JSON.stringify(pxt.getUnpatchedAppTarget());
                 const host: pxt.Host = {
-                    rootBundleId: "hw---first",
+                    getBundledPackageId: pkg => pkg.level == 0 ? "hw---first" : undefined,
                     readFile: (_pkg, filename) => files[filename],
                     writeFile: (_pkg, filename, content) => { files[filename] = content; },
                     downloadPackageAsync: async () => { throw new Error("Unexpected package download"); },
@@ -828,15 +831,15 @@ describe("target bundle preparation", () => {
                 const request = JSON.parse(
                     Buffer.from(second.extinfo.projectCompileData, "base64").toString("utf8")
                 ) as pxt.cpp.CompileExtProjectReq;
-                chai.expect(request.rootBundleId).equals("hw---first");
+                chai.expect(request.packages[request.rootId].bundleId).equals("hw---first");
                 for (const filename of ["Makefile", "part.mk", "conditional.mk"])
-                    chai.expect(request.files[filename], filename).equals(undefined);
+                    chai.expect(request.packages[request.rootId].files[filename], filename).equals(undefined);
                 delete files["conditional.mk"];
                 await pkg.getCompileOptionsAsync();
 
                 delete files["part.mk"];
                 await pkg.getCompileOptionsAsync();
-                host.rootBundleId = undefined;
+                host.getBundledPackageId = () => undefined;
                 const project = await pkg.getCompileOptionsAsync({
                     ...pkg.getTargetOptions(), isNative: true, keepCppFiles: true
                 });
@@ -941,24 +944,28 @@ describe("target bundle preparation", () => {
             chai.expect(host.getBundledPackageId(pkg.resolveDep("untrusted"))).equals(undefined);
             const options = { ...pkg.getTargetOptions(), isNative: true, keepCppFiles: true };
             const first = await pkg.getCompileOptionsAsync(options);
+            chai.expect(first.extinfo.onlyPublic).equals(false);
             chai.expect(first.extinfo.generatedFiles["/Makefile"]).equals("# make");
             chai.expect(first.extinfo.generatedFiles["/part.mk"]).equals("# old fragment");
             files["pxt_modules/board/part.mk"] = "# updated local fragment";
             const second = await pkg.getCompileOptionsAsync(options);
+            chai.expect(second.extinfo.onlyPublic).equals(false);
             chai.expect(second.extinfo.sha).equals(first.extinfo.sha);
             chai.expect(second.extinfo.generatedFiles["/part.mk"]).equals("# old fragment");
             chai.expect(JSON.stringify(pxt.getUnpatchedAppTarget())).equals(snapshot);
             const request = JSON.parse(
                 Buffer.from(second.extinfo.projectCompileData, "base64").toString("utf8")
             ) as pxt.cpp.CompileExtProjectReq;
-            chai.expect(JSON.parse(request.files["pxt.json"]).cppDependencies.board).equals("embed:board---first");
-            chai.expect(request.files["pxt_modules/board/part.mk"]).equals(undefined);
-            chai.expect(request.files["pxt_modules/untrusted/part.mk"]).equals(undefined);
-            const backend = pxt.cpp.getExtensionInfo(request.files, target, request.variant, {
+            chai.expect(request.packages.board.source.version).equals("file:../linked-board");
+            chai.expect(request.packages.board.bundleId).equals("board---first");
+            chai.expect(request.packages.board.files["part.mk"]).equals(undefined);
+            chai.expect(request.packages.untrusted.files["part.mk"]).equals(undefined);
+            const backend = pxt.cpp.getExtensionInfo(request, target, request.variant, {
                 cache: {}, logger: { debug: () => {}, log: () => {} },
                 perf: { measureStart: () => {}, measureEnd: () => {} }
-            }, request.compileSwitches, request.rootBundleId);
+            }, request.compileSwitches);
             chai.expect(backend.generatedFiles["/part.mk"]).equals("# old fragment");
+            chai.expect(backend.onlyPublic).equals(false);
             chai.expect(backend.compileData).equals(second.extinfo.compileData);
             chai.expect(backend.sha).equals(second.extinfo.sha);
             files["pxt_modules/board/source.cpp"] = "// changed local source";
@@ -969,7 +976,16 @@ describe("target bundle preparation", () => {
             const variant = await pkg.getCompileOptionsAsync(options);
             chai.expect(variant.extinfo.generatedFiles["/part.mk"]).equals("# old fragment");
             delete pxt.appTarget.bundledpkgs["board---first"];
-            await expectRejected(pkg.getCompileOptionsAsync(options), "Rebuild the target bundle first");
+            chai.expect(host.getBundledPackageId(pkg.resolveDep("board"))).equals("board---first");
+            chai.expect((await pkg.getCompileOptionsAsync(options)).extinfo.sha).equals(variant.extinfo.sha);
+            const missingBundleTarget = pxt.getUnpatchedAppTarget();
+            const missingBundleVariant: pxt.TargetBundle = pxt.Util.clone(other);
+            delete missingBundleTarget.bundledpkgs["board---first"];
+            delete missingBundleVariant.bundledpkgs["board---first"];
+            missingBundleTarget.variants.other = missingBundleVariant;
+            pxt.setAppTarget(missingBundleTarget);
+            pxt.reloadAppTargetVariant();
+            await expectRejected(pkg.getCompileOptionsAsync(options), "not in the target bundle");
         } finally {
             if (previousTarget) pxt.setAppTarget(previousTarget);
             else pxt.appTarget = previousTarget;
@@ -1007,14 +1023,34 @@ describe("target bundle preparation", () => {
         }
     });
 
+    it("skips native build-context checks for source-only libraries absent from the target bundle", () => {
+        const host: pxt.Host = {
+            getBundledPackageId: () => { throw new Error("Unexpected bundle lookup for a source-only library"); },
+            readFile: () => undefined,
+            writeFile: () => {},
+            getHexInfoAsync: async () => undefined,
+            downloadPackageAsync: async () => {},
+            cacheGetAsync: async () => undefined,
+            cacheStoreAsync: async () => {}
+        };
+        const pkg = new pxt.MainPackage(host);
+        pkg.config = { name: "new-board", files: ["source.cpp"], dependencies: {} };
+        const check: (pkg: pxt.MainPackage, host: pxt.Host) => void =
+            commandScript("checkNativeBuildContext").runInNewContext({
+                pxt: { getUnpatchedAppTarget: () => ({ bundledpkgs: {} }), packageUtils: pxt.packageUtils },
+                U: pxt.Util
+            });
+        check(pkg, host);
+    });
+
     it("checks CLI support before cache hits and never uses offline cloud output for forced local builds", async () => {
         for (const mode of ["cloud", "local", "cached", "unsupported"]) {
             let cloudCalls = 0;
             let localCalls = 0;
             let cacheReads = 0;
+            let owner: pxt.MainPackage;
             const hex = { hex: [":test"] };
-            const Host: new () => {
-                getHexInfoAsync(info: pxtc.ExtensionInfo): Promise<pxtc.HexInfo>;
+            const Host: new () => pxt.Host & {
                 queue: { enqueue(): Promise<pxtc.HexInfo> };
             } = commandScript("Host").runInNewContext({
                 pxt: {
@@ -1022,7 +1058,8 @@ describe("target bundle preparation", () => {
                     hexloader: { getHexInfoAsync: async () => { cloudCalls++; return hex; } }
                 },
                 process: { env: {} }, path, nodeutil: { targetDir: "." }, mainPkg: undefined,
-                checkNativeBuildContext: () => {
+                checkNativeBuildContext: (pkg: pxt.MainPackage) => {
+                    chai.expect(pkg).equals(owner);
                     if (mode == "unsupported") throw new Error("Rebuild the target bundle first");
                 },
                 forceBuild: false, forceLocalBuild: mode == "local", forceCloudBuild: true, useCompileServiceDocker: false,
@@ -1033,14 +1070,15 @@ describe("target bundle preparation", () => {
                 } }
             });
             const host = new Host();
+            owner = new pxt.MainPackage(host);
             host.queue = { enqueue: async () => { localCalls++; return hex; } };
             const info: pxtc.ExtensionInfo = {
                 functions: [], generatedFiles: {}, extensionFiles: {}, sha: "test", compileData: "",
                 shimsDTS: "", enumsDTS: "", onlyPublic: false
             };
             if (mode == "unsupported") {
-                await expectRejected(Promise.resolve().then(() => host.getHexInfoAsync(info)), "Rebuild the target bundle first");
-            } else await host.getHexInfoAsync(info);
+                await expectRejected(Promise.resolve().then(() => host.getHexInfoAsync(info, owner)), "Rebuild the target bundle first");
+            } else await host.getHexInfoAsync(info, owner);
             chai.expect(cloudCalls, mode).equals(mode == "cloud" ? 1 : 0);
             chai.expect(localCalls, mode).equals(mode == "local" ? 1 : 0);
             chai.expect(cacheReads, mode).equals(mode == "local" || mode == "unsupported" ? 0 : 1);
