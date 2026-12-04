@@ -1,0 +1,17 @@
+{
+    "*": {
+        "namespace": "testlib.pickers",
+        "mimeType": "application/x-makecode-grid-picker"
+    },
+    "tags": {
+        "assetTags": {
+            "PICKER_COW": ["featured"]
+        }
+    },
+    "animals": {
+        "gridPickerCatalog": {
+            "name": "Animals",
+            "tabs": [{ "id": "featured", "name": "Featured", "tags": ["testlib:featured"] }]
+        }
+    }
+}
