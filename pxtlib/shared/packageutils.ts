@@ -102,7 +102,7 @@ namespace pxt.packageUtils {
         for (const pkg of U.values(packages)) {
             if (runtimePackages[pkg.id]) {
                 addRuntimeName(pkg.id);
-                addRuntimeName(pkg.config.name);
+                if (pkg.id != input.rootId) addRuntimeName(pkg.config.name);
             }
             for (const dependencies of [pkg.dependencies, pkg.cppDependencies]) {
                 for (const alias of Object.keys(dependencies)) {
