@@ -30,6 +30,7 @@
     * [pxt.json](/extensions/pxt-json)
     * [Extension versioning](/extensions/versioning)
     * [Extension localization](/extensions/localization)
+    * [Changing blocks from another package](/extensions/symbol-attributes)
     * [Extension approval](/extensions/approval)
     * [Editor extensions](/extensions/extensions)
     * [GitHub Extension Authoring](/extensions/github-authoring)

@@ -8,6 +8,16 @@
             "PICKER_COW": ["featured"]
         }
     },
+    "attributes": {
+        "symbolAttributes": {
+            "pickerTest.chooseOverridden": {
+                "block": "overridden %choice",
+                "value.defl": "PickerAnimal.Cow",
+                "choice.fieldOptions.filter": "testlib:featured",
+                "shim": "TD_ID"
+            }
+        }
+    },
     "animals": {
         "gridPickerCatalog": {
             "name": "Animals",

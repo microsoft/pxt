@@ -2758,6 +2758,10 @@ async function buildTargetCoreAsync(options: BuildTargetOptions = {}) {
         if (pkgOptions && api) {
             // JRES is already included in the target bundle
             api.jres = undefined;
+            // symbolAttributes depend on the whole project, so they're applied again when the editor loads this info
+            for (const qName of Object.keys(api.byQName)) {
+                api.byQName[qName] = pxtc.withoutSymbolAttributes(api.byQName[qName]);
+            }
             builtInfo[dirname] = {
                 apis: api,
                 sha: packageSha

@@ -190,6 +190,12 @@ namespace pickerTest {
     //% blockId=picker_use_featured block="use featured $animal" animal.shadow=picker_featured_shadow
     export function useFeatured(animal: number): void {
     }
+
+    //% blockId=picker_choose_overridden block="original %choice"
+    //% value.fieldEditor=gridpicker
+    //% choice.fieldOptions.enumNames="PickerAnimal"
+    export function chooseOverridden(value: number): void {
+    }
 }
 
 declare namespace agent {

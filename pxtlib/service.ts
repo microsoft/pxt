@@ -718,7 +718,16 @@ namespace ts.pxtc {
                     || (altLocSrcFn && (loc[altLocSrcFn.qName + locSuff] || altLocSrcFn.attributes.locs?.[attrKey]));
             }
 
-            const locJsDoc = lookupLoc("", attrJsLocsKey);
+            // If another package replaced this text with JRES symbolAttributes, the original's translations
+            // no longer match it, so only use a translation that package provided with the new text.
+            const replacedLoc = (attr: "block" | "jsDoc" | "ariaLabel", attrKey: string, translation: string) => {
+                const original = fn.unmodified?.attributes;
+                if (!original || original[attr] === fn.attributes[attr]) return translation;
+                const ownLoc = fn.attributes.locs?.[attrKey];
+                return ownLoc !== original.locs?.[attrKey] ? ownLoc : undefined;
+            }
+
+            const locJsDoc = replacedLoc("jsDoc", attrJsLocsKey, lookupLoc("", attrJsLocsKey));
             if (locJsDoc) {
                 if (!fn.attributes._untranslatedJsDoc) {
                     fn.attributes._untranslatedJsDoc = fn.attributes.jsDoc;
@@ -736,8 +745,8 @@ namespace ts.pxtc {
             });
 
             const nsDoc = loc['{id:category}' + Util.capitalize(fn.qName)];
-            let locBlock = loc[`${fn.qName}|block`] || fn.attributes.locs?.[attrBlockLocsKey];
-            const locAriaLabel = loc[`${fn.qName}|ariaLabel`] || fn.attributes.locs?.[attrAriaLabelLocsKey];
+            let locBlock = replacedLoc("block", attrBlockLocsKey, loc[`${fn.qName}|block`] || fn.attributes.locs?.[attrBlockLocsKey]);
+            const locAriaLabel = replacedLoc("ariaLabel", attrAriaLabelLocsKey, loc[`${fn.qName}|ariaLabel`] || fn.attributes.locs?.[attrAriaLabelLocsKey]);
 
             if (fn.attributes.block) {
                 const comp = pxt.blocks.compileInfo(fn);
