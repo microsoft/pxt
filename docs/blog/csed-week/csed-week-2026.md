@@ -1,10 +1,10 @@
-# Computer Science Education Week 2025
+# Computer Science Education Week 2026
 
 **Posted on December 4th, 2026 by [Jaqster](https://github.com/jaqster)**
 
-Next week is one of our favorite times of the year - [Computer Science Education Week](https://www.csedweek.org)!  This is the time every year where schools all across the country shine a light on the importance of computing and technical education.  This year the theme of CS Education Week is an “Open House” – where computational thinking, digital skills, and AI literacy belongs in every classroom, and every school and across all subjects.   
+Next week is one of our favorite times of the year - [Computer Science Education Week](https://www.csedweek.org)!  This is the time every year where schools all across the country shine a light on the importance of computing and technical education. This year the theme of CS Education Week is an "Open House" – where computational thinking, digital skills, and AI literacy belongs in every classroom, and every school and across all subjects.   
 
-Every December, classrooms around the world join this celebration to inspire K–12 students to explore computer science and to honor computing pioneer Grace Hopper, born December 9, 1906. This year, schools are invited to spend an Hour of Code or an Hour of AI together 
+Every December, classrooms around the world join this celebration to inspire K–12 students to explore computer science and to honor computing pioneer Grace Hopper, born December 9, 1906. This year, schools are invited to spend an Hour of Code or an Hour of AI together.
 
 And every year the MakeCode Team and our partners create some fun, simple activities meant to introduce young students to the magic of computing and AI.
 
@@ -12,7 +12,7 @@ Here’s a closer look –
 
 ## MakeCode Arcade Ready, Set, Race! 
 
-Step into the world of racing to see how data drives decisions on the track!  Join the [Mercedes-AMG PETRONAS F1 Team](https://www.mercedesamgf1.com/) to practice your driving skills while collecting data to train an AI machine learning model. Students watch their AI bot take the wheel, see how data patterns shape the way it drives, and design their own race car logo and background music.  Train again, tune the data, and race on new tracks to find out how better data leads to better results.  Start your engines and get ready to race, [Driven by STEM](https://www.drivenbystem.com)!  
+Step into the world of racing to see how data drives decisions on the track! Join the [Mercedes-AMG PETRONAS F1 Team](https://www.mercedesamgf1.com/) to practice your driving skills while collecting data to train an AI machine learning model. Students watch their AI bot take the wheel, see how data patterns shape the way it drives, and design their own race car logo and background music. Train again, tune the data, and race on new tracks to find out how better data leads to better results. Start your engines and get ready to race, [Driven by STEM](https://www.drivenbystem.com)!
 
 ![](/static/blog/csed-week/csed-week-2026/race-banner.png "Driven by STEM - Mercedes-AMG PETRONAS F1 Team")
 
@@ -27,7 +27,7 @@ Help a Minecraft farm flourish! In Field Agent, students step into the world of 
 ![Minecraft Field Agent](/static/blog/csed-week/csed-week-2026/minecraft-field-agent.png "Minecraft Field Agent")
 
 **Best for**: Students ages 5–11 (Requires [Minecraft Education](https://education.minecraft.net/en-us/get-started/download)).<br/>
-**Activity**: https://aka.ms/hourofai 
+**Activity**: https://aka.ms/hourofai
 
 ## Micro:bit AI Sports Trainer 
 
