@@ -41,6 +41,16 @@
   each section for humans, define key terms at the top, give each example a use
   case, and put agent-oriented detail in a final `## Agent Notes` section
 
+## Stable Branch Cherry Picks
+
+When cherry picking merged PRs onto a stable branch (e.g. `stable13.1`):
+
+- Title the PR `[stable13.1] Cherry pick {xyz} to {target} stable`, where `{xyz}` is a
+  short summary of the changes and `{target}` is the editor the stable branch ships
+  for (e.g. `arcade`, `microbit`, `minecraft`). If the changes don't group together
+  logically, use `various changes`.
+- In the PR summary, list each original PR that's included as a bullet point.
+
 ## Code Comments
 
 Keep writing ordinary comments for human readers. Agent notes are an addition to
