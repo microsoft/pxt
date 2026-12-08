@@ -247,8 +247,10 @@ declare namespace pxt {
         gridPickerCatalog?: GridPickerCatalog;
         /** Extra tags for existing assets, keyed by a qualified symbol name, constant alias, or JRES ID. */
         assetTags?: Map<string[]>;
-        /** Set by the package loader, not by authored JRES. */
-        assetTagsOwner?: string;
+        /** Comment attributes to add to or change on existing symbols, keyed by qualified name. */
+        symbolAttributes?: Map<Map<string | number | boolean | null>>;
+        /** The package that declared assetTags or symbolAttributes. Set by the package loader, not by authored JRES. */
+        packageName?: string;
     }
 
     type SnippetOutputType = 'blocks'

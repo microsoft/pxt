@@ -272,6 +272,133 @@ namespace ts.pxtc {
         }
     }
 
+    // The compiler reads these from source when it emits code, so changing them only in API info
+    // would make the blocks disagree with the program that actually runs.
+    const fixedSymbolAttributes = [
+        "shim", "shimArgument", "async", "promise", "enumval", "helper", "indexerGet", "indexerSet",
+        "noRefCounting", "constantShim", "argsNullable", "debug", "jres", "jresURL", "whenUsed"
+    ];
+
+    // Attributes the parser fills in for an empty comment; anything still at these values wasn't set by the override.
+    let emptyAttributes: CommentAttrs;
+
+    /**
+     * Applies the comment attributes that packages declare with JRES symbolAttributes to the
+     * assembled API info. Values use the same names as //% comments, so "x.fieldOptions.filter"
+     * or "block" work the same as they would in source; null removes a top-level attribute.
+     *
+     * Each changed symbol keeps an unmodified copy, which caches must store instead (see
+     * withoutSymbolAttributes); otherwise one project's extensions would leak into another's API info.
+     */
+    export function applySymbolAttributes(apis: ApisInfo) {
+        if (!emptyAttributes) emptyAttributes = parseCommentString("");
+        const setBy: pxt.Map<string> = {};
+
+        for (const entry of U.values(apis.jres || {})) {
+            const overrides = entry.symbolAttributes;
+            if (overrides === undefined) continue;
+            const owner = entry.packageName || entry.id;
+            if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
+                pxt.warn(`JRES "${entry.id}": symbolAttributes should map symbol names to attributes.`);
+                continue;
+            }
+
+            for (const qName of Object.keys(overrides)) {
+                const symbol = U.lookup(apis.byQName, qName);
+                const values = overrides[qName];
+                if (!symbol) {
+                    pxt.warn(`JRES "${entry.id}": symbolAttributes references unknown symbol "${qName}".`);
+                    continue;
+                }
+                if (!values || typeof values !== "object" || Array.isArray(values)) {
+                    pxt.warn(`JRES "${entry.id}": expected an attribute map for "${qName}".`);
+                    continue;
+                }
+
+                let source = "";
+                const removed: string[] = [];
+                for (const key of Object.keys(values)) {
+                    const value = values[key];
+                    if (!/^[a-zA-Z][\w.-]*$/.test(key) || fixedSymbolAttributes.indexOf(key) >= 0
+                        || (value === null && key.indexOf(".") >= 0)
+                        || (typeof value === "string" && (key === "jsDoc" ? value.indexOf("*/") >= 0 : /["\n]/.test(value)))
+                        || (value !== null && ["string", "number", "boolean"].indexOf(typeof value) < 0)) {
+                        pxt.warn(`JRES "${entry.id}": can't set "${key}" on "${qName}".`);
+                        continue;
+                    }
+
+                    const previous = setBy[qName + "|" + key];
+                    if (previous && previous !== owner) {
+                        pxt.warn(`JRES "${entry.id}": "${owner}" replaces "${key}" on "${qName}" set by "${previous}".`);
+                    }
+                    setBy[qName + "|" + key] = owner;
+
+                    if (value === null) removed.push(key);
+                    else if (key === "jsDoc") source += `/** ${value} */\n`;
+                    else source += `//% ${key}=${JSON.stringify(String(value))}\n`;
+                }
+                if (!source && !removed.length) continue;
+
+                if (!symbol.unmodified) {
+                    symbol.unmodified = { attributes: U.clone(symbol.attributes), parameters: U.clone(symbol.parameters) };
+                }
+                if (source) mergeAttributes(symbol.attributes, parseCommentString(source), emptyAttributes);
+                for (const key of removed) {
+                    delete (symbol.attributes as any)[key];
+                    if (key === "block") {
+                        delete symbol.attributes._def;
+                        delete symbol.attributes._expandedDef;
+                    }
+                }
+                updateBlockDef(symbol.attributes);
+                syncParameters(symbol);
+            }
+        }
+    }
+
+    /** Returns the symbol as it was before applySymbolAttributes, for storing in caches. */
+    export function withoutSymbolAttributes(symbol: SymbolInfo): SymbolInfo {
+        if (!symbol.unmodified) return symbol;
+        const { unmodified, ...rest } = symbol;
+        return { ...rest, attributes: unmodified.attributes, parameters: unmodified.parameters };
+    }
+
+    function mergeAttributes(target: any, source: any, empty: any) {
+        for (const key of Object.keys(source)) {
+            if (key === "_source" || key === "_def" || key === "_expandedDef") continue;
+            const value = source[key];
+            if (empty && U.deepEqual(value, empty[key])) continue;
+
+            if (key === "explicitDefaults" && Array.isArray(target[key])) {
+                target[key] = target[key].concat(value.filter((v: string) => target[key].indexOf(v) < 0));
+            } else if (isPlainObject(value) && isPlainObject(target[key])) {
+                mergeAttributes(target[key], value, undefined);
+            } else {
+                target[key] = U.clone(value);
+            }
+        }
+    }
+
+    function isPlainObject(v: any) {
+        return !!v && typeof v === "object" && !Array.isArray(v);
+    }
+
+    // Mirrors how the compiler derives parameter info from attributes when it builds API info.
+    function syncParameters(symbol: SymbolInfo) {
+        const attrs = symbol.attributes;
+        for (const param of symbol.parameters || []) {
+            const help = attrs.paramHelp?.[param.name];
+            if (help !== undefined) param.description = help;
+            param.default = attrs.paramDefl?.[param.name];
+            for (const [option, values] of [["min", attrs.paramMin], ["max", attrs.paramMax]] as [string, pxt.Map<string>][]) {
+                if (values?.[param.name]) {
+                    if (!param.options) param.options = {};
+                    param.options[option] = { value: values[param.name] };
+                }
+            }
+        }
+    }
+
     export function parseBlockDefinition(def: string): ParsedBlockDef {
         const tokens: Token[] = [];
         let currentWord: string;
