@@ -51,6 +51,49 @@ Or add them to the choice's entry in its JRES file:
 
 Tags from both places are combined, so you can use whichever is more convenient.
 
+### Tagging choices from another package
+
+**Use case:** your `my-mounts` extension wants a picker for horses and donkeys
+from Minecraft without changing the target's mob definitions.
+
+Add an `assetTags` map to any entry in one of your extension's JRES files:
+
+```json
+{
+    "*": {
+        "namespace": "myMounts.pickers",
+        "mimeType": "application/x-makecode-grid-picker"
+    },
+    "tags": {
+        "assetTags": {
+            "AnimalMob.Horse": ["mount"],
+            "AnimalMob.Donkey": ["mount"]
+        }
+    },
+    "animals": {
+        "gridPickerCatalog": {
+            "name": "Animals",
+            "tabs": [
+                { "id": "mounts", "name": "Mounts", "tags": ["my-mounts:mount"] },
+                { "id": "all", "name": "All", "flat": true }
+            ]
+        }
+    }
+}
+```
+
+The keys can be qualified API names, constants with an `enumIdentity`, or
+existing JRES IDs. Write the tag without a prefix in `assetTags`; MakeCode adds
+the extension's dependency name and a colon. Use the full tag
+`my-mounts:mount` in tabs, groups, or a block's `fieldOptions.filter`.
+
+The tags aren't limited to grid pickers. Anything that reads asset tags sees
+them too, so an image block with `fieldOptions.filter="my-mounts:mount"` shows
+those assets in its gallery. They don't change the source assets, and the
+prefix keeps them from affecting filters that don't ask for them. They also
+don't appear as category buttons in the gallery. If a constant
+or asset can't be found, MakeCode skips it and writes a console warning.
+
 ## Using a catalog in a block
 
 **Use case:** a Minecraft block that should only offer mobs that can ride, while
@@ -225,6 +268,13 @@ Detailed behavior and edge cases, mainly for contributors and automated agents.
 - API `tags` and JRES `tags` are merged case-insensitively. JRES references and
   aliases resolve tags the same way they resolve icons.
 - When adding tags to an existing JRES entry, keep its icon and data properties.
+- JRES `assetTags` add tags to existing symbols and JRES IDs without editing
+  them, from any entry in any package. The package loader provides the prefix;
+  it isn't read from the JRES entry. A `?tag` becomes `?package:tag`, so it
+  still works with shared tag filters. `getSymbolTags` and `getSymbolTagsById`
+  include them, so pickers, decompilation, snippets, and asset galleries agree.
+- Don't put `assetTags` on an entry whose `*` mime type is an image, animation,
+  song, or JSON type; it would be loaded as an empty asset.
 
 ### Filters and values
 
