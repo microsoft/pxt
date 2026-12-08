@@ -1188,6 +1188,9 @@ namespace pxt {
                 try {
                     res.target = pxt.appTarget.compile;
                     einfo = cpp.getExtensionInfo(this)
+                    if (target.isNative && !einfo.skipCloudBuild) {
+                        einfo = cpp.withProjectCompileData(einfo, this);
+                    }
                     if (!shimsGenerated && (einfo.shimsDTS || einfo.enumsDTS)) {
                         shimsGenerated = true
                         if (einfo.shimsDTS) generateFile("shims.d.ts", einfo.shimsDTS)
@@ -1206,6 +1209,7 @@ namespace pxt {
                 einfo = U.flatClone(einfo)
                 if (!target.keepCppFiles) {
                     delete einfo.compileData;
+                    delete einfo.projectCompileData;
                     delete einfo.generatedFiles;
                     delete einfo.extensionFiles;
                 }
