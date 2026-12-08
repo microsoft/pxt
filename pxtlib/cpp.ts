@@ -1153,6 +1153,105 @@ int main() {
         return res;
     }
 
+    interface ProjectCompilePackage {
+        config: PackageConfig;
+        files: Map<string>;
+        source: { version: string };
+        nativeName: string;
+        bundleId?: string;
+        dependencies: Map<string>;
+        cppDependencies: Map<string>;
+    }
+
+    /**
+     * Adds the cloud project request without changing the legacy extension info or its cache.
+     * @example withProjectCompileData(extensionInfo, mainPkg)
+     */
+    export function withProjectCompileData(extensionInfo: pxtc.ExtensionInfo, mainPkg: MainPackage): pxtc.ExtensionInfo {
+        if (!appTarget.id || !appTarget.versions?.target)
+            U.userError("A target ID and version are required to create an extension info request.");
+
+        const packages: Map<ProjectCompilePackage> = Object.create(null);
+        const host = mainPkg.host();
+        const isBuildFile = (name: string) =>
+            name == "Makefile" || name == "sdkconfig.defaults" || name == "CMakeLists.txt" || U.endsWith(name, ".mk");
+        for (const pkg of mainPkg.sortedDeps(true)) {
+            const original = pkg.config;
+            const version = pkg.version();
+            const embeddedId = pkg.verProtocol() == "embed" ? pkg.verArgument() :
+                !version || version == "*" ? pkg.id : undefined;
+            const bundleId = host.getBundledPackageId?.(pkg) ??
+                (embeddedId && U.lookup(appTarget.bundledpkgs || {}, embeddedId) ? embeddedId : undefined);
+            const isProject = pkg == mainPkg && !bundleId;
+            const packageFiles = pkg.getFiles().filter(name =>
+                name == "dal.d.ts" || /\.(h|cpp|c|S|s)$/.test(name) || isBuildFile(name));
+            const config: PackageConfig = {
+                name: isProject ? "pxt-project" : original.name,
+                dependencies: {},
+                files: packageFiles
+            };
+            if (original.disablesVariants) config.disablesVariants = original.disablesVariants;
+            if (original.utf8 !== undefined) config.utf8 = original.utf8;
+            if (original.yotta) {
+                const yotta = original.yotta;
+                config.yotta = {
+                    dependencies: yotta.dependencies,
+                    config: yotta.config,
+                    optionalConfig: yotta.optionalConfig,
+                    configIsJustDefaults: yotta.configIsJustDefaults,
+                    ignoreConflicts: yotta.ignoreConflicts
+                };
+            }
+            if (original.codal) config.codal = original.codal;
+
+            const files: Map<string> = Object.create(null);
+            for (const name of packageFiles) {
+                // The server reads build scripts only from the target bundle.
+                if (isBuildFile(name)) continue;
+                const content = pkg.readFile(name);
+                if (content != null) files[name] = content;
+            }
+            const resolveDependencies = (deps: Map<string>): Map<string> => {
+                const resolved: Map<string> = Object.create(null);
+                for (const alias of Object.keys(deps || {})) {
+                    const dep = pkg.resolveDep(alias);
+                    if (!dep) U.userError(`extension ${pkg.id} has an unresolved dependency: ${alias}`);
+                    resolved[alias] = dep.id;
+                }
+                return resolved;
+            };
+            packages[pkg.id] = {
+                config, files, source: { version }, bundleId, nativeName: isProject ? "this" : original.name,
+                dependencies: resolveDependencies(pkg.dependencies()),
+                cppDependencies: resolveDependencies(original.cppDependencies)
+            };
+        }
+
+        const data = canonicalJson({
+            rootId: mainPkg.id,
+            packages,
+            target: appTarget.id,
+            versions: appTarget.versions,
+            variant: appTargetVariant || "",
+            compileSwitches: appTarget.compile.switches
+        });
+        return {
+            ...extensionInfo,
+            projectCompileData: ts.pxtc.encodeBase64(U.toUTF8(data)),
+            projectCompileSha: U.sha256(data)
+        };
+    }
+
+    function canonicalJson(value: unknown): string {
+        return JSON.stringify(value, (_key, item: unknown) => {
+            if (!item || typeof item != "object" || Array.isArray(item)) return item;
+            const result: Map<unknown> = Object.create(null);
+            for (const key of Object.keys(item).sort())
+                result[key] = (item as Map<unknown>)[key];
+            return result;
+        });
+    }
+
     function fromUTF8Bytes(binstr: ArrayLike<number>): string {
         if (!binstr) return ""
 
@@ -1357,8 +1456,6 @@ namespace pxt.hexloader {
     }
 
     function downloadHexInfoCoreAsync(extInfo: pxtc.ExtensionInfo): Promise<pxtc.HexInfo> {
-        let hexurl = ""
-
         showLoading(pxt.U.lf("Compiling (this may take a minute)..."));
         pxt.tickEvent("cppcompile.start")
         return downloadHexInfoLocalAsync(extInfo)
@@ -1369,13 +1466,16 @@ namespace pxt.hexloader {
                     return hex;
                 }
                 return getCdnUrlAsync()
-                    .then(url => {
-                        hexurl = url + "/compile/" + extInfo.sha
-                        return U.httpGetTextAsync(hexurl + ".hex")
-                    })
-                    .then(r => r, e =>
-                        Cloud.privatePostAsync("compile/extension", { data: extInfo.compileData }, true)
-                            .then(ret => new Promise<string>((resolve, reject) => {
+                    .then(url => U.httpGetTextAsync(url + "/compile/" + extInfo.sha + ".hex")
+                        .catch(e => {
+                            if (!extInfo.projectCompileSha) throw e;
+                            return U.httpGetTextAsync(url + "/compile/project/" + extInfo.projectCompileSha + ".hex");
+                        }))
+                    .then(r => r, () => {
+                        if (!extInfo.projectCompileData) throw new Error("Missing project compile data");
+                        return Cloud.privatePostAsync("compile/extension/project", { data: extInfo.projectCompileData }, true)
+                            .then(ret => new Promise<string>((resolve) => {
+                                const resultUrl = ret.hex;
                                 let retry = 0;
                                 const delay = 8000; // ms
                                 const maxWait = 300000; // ms
@@ -1388,7 +1488,7 @@ namespace pxt.hexloader {
                                         resolve(null);
                                         return null;
                                     }
-                                    let url = ret.hex.replace(/\.hex/, ".json")
+                                    const url = resultUrl.replace(/\.hex/, ".json");
                                     pxt.log(`polling C++ build ${url} (attempt #${retry})`)
                                     pxt.tickEvent("cppcompile.poll", { retry })
                                     return Util.httpGetJsonAsync(url)
@@ -1406,8 +1506,8 @@ namespace pxt.hexloader {
                                                 resolve(null);
                                             }
                                             else {
-                                                pxt.log("fetching " + hexurl + ".hex")
-                                                resolve(U.httpGetTextAsync(hexurl + ".hex"))
+                                                pxt.log("fetching " + resultUrl)
+                                                resolve(U.httpGetTextAsync(resultUrl))
                                             }
                                         },
                                             e => {
@@ -1417,7 +1517,8 @@ namespace pxt.hexloader {
                                             })
                                 }
                                 tryGet();
-                            })))
+                            }));
+                    })
                     .then(text => {
                         hideLoading();
                         return {
