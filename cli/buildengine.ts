@@ -36,7 +36,7 @@ export interface TargetRuntime {
 
 interface BuildCache {
     sha?: string;
-    modSha?: string;
+    modSha?: string | null;
 }
 
 function noopAsync() { return Promise.resolve() }
@@ -296,7 +296,8 @@ export function buildHexAsync(buildEngine: BuildEngine, mainPkg: pxt.MainPackage
 
     let saveCache = () => fs.writeFileSync(buildCachePath, JSON.stringify(buildCache, null, 4) + "\n")
 
-    let modSha = U.sha256(extInfo.generatedFiles["/" + buildEngine.moduleConfig])
+    const moduleConfig = extInfo.generatedFiles["/" + buildEngine.moduleConfig]
+    const modSha = moduleConfig == null ? null : U.sha256(moduleConfig)
     let needDal = false
     if (buildCache.modSha !== modSha || forceBuild) {
         tasks = tasks

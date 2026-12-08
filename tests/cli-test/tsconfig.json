@@ -25,6 +25,10 @@
     "files": [
         "clirunner.ts",
         "bump.ts",
+        "buildengine.ts",
+        "extensioninput.ts",
+        "../../cli/buildengine.ts",
+        "../../cli/hid.ts",
         "../../cli/commandparser.ts",
         "../../cli/localrepos.ts",
         "../../cli/nodeutil.ts"

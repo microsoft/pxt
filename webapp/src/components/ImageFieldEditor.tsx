@@ -10,6 +10,7 @@ import { obtainShortcutLock, releaseShortcutLock } from "./ImageEditor/keyboardS
 import { GalleryTile, ImageEditorStore, setTelemetryFunction } from './ImageEditor/store/imageReducer';
 import { FilterPanel } from './FilterPanel';
 import { fireClickOnEnter } from "../util";
+import { getGalleryFilterTags } from "../galleryTags";
 import { EditorToggle } from "../../../react-common/components/controls/EditorToggle";
 import { MusicFieldEditor } from "./MusicFieldEditor";
 import { classList } from "../../../react-common/components/util";
@@ -342,46 +343,8 @@ export class ImageFieldEditor<U extends pxt.Asset> extends React.Component<Image
     }
 
     protected getAvailableTags(filterAssets: pxt.Asset[], ignoredTags: string[]) {
-        let collectedTags: string[] = [];
-        // Pixel Art Categories -- Add new categories here!
-        // lf("People")
-        // lf("Animals")
-        // lf("Food")
-        // lf("Dungeon")
-        // lf("Forest")
-        // lf("Space")
-        // lf("Aquatic")
-        // lf("Buildings")
-        // lf("Furniture")
-        // lf("Electronics")
-        // lf("Transportation")
-        // lf("Swamp")
-        // lf("Sports")
-        // lf("Background")
-        // lf("tile")
-        // lf("dialog")
-
-        if (this.galleryAssets) {
-            filterAssets.forEach( (asset) => {
-                asset.meta.tags?.forEach(t => {
-                    const sanitizedTag = sanitize(t);
-                    if (ignoredTags.indexOf(sanitizedTag) < 0 && collectedTags.indexOf(sanitizedTag) < 0) {
-                        collectedTags.push(sanitizedTag);
-                    }
-                });
-            })
-
-            return collectedTags;
-        }
-        return [];
-
-        function sanitize(tag: string) {
-            let sanitizedTag = (tag.indexOf("?") === 0) && tag.length > 1 ? tag.substring(1) : tag;
-            sanitizedTag = sanitizedTag.toLowerCase();
-
-            return sanitizedTag;
-        }
-
+        if (!this.galleryAssets) return [];
+        return getGalleryFilterTags(filterAssets, ignoredTags, tag => pxtc.U.rlf(tag), pxt.U.userLanguage());
     }
 
     protected tagClickHandler = (tag: string) => {

@@ -1,6 +1,7 @@
 # Microsoft MakeCode Blog
 
 * [Blog](/blog)
+    * [Computer Science Education Week 2026](/blog/csed-week/csed-week-2026)
     * [MakeCode Minecraft 2026 Update](/blog/minecraft/2026-update)
     * [A Decade of Making and Coding](/blog/10th-anniversary)
     * [MakeCode Arcade August 2026 Update](/blog/arcade/update-aug-2026)

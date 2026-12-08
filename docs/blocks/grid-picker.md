@@ -90,7 +90,8 @@ the extension's dependency name and a colon. Use the full tag
 The tags aren't limited to grid pickers. Anything that reads asset tags sees
 them too, so an image block with `fieldOptions.filter="my-mounts:mount"` shows
 those assets in its gallery. They don't change the source assets, and the
-prefix keeps them from affecting filters that don't ask for them. If a constant
+prefix keeps them from affecting filters that don't ask for them. They also
+don't appear as category buttons in the gallery. If a constant
 or asset can't be found, MakeCode skips it and writes a console warning.
 
 ## Using a catalog in a block

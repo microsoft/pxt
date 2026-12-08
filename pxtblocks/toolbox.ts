@@ -500,6 +500,9 @@ export function createToolboxBlock(info: pxtc.BlocksInfo, fn: pxtc.SymbolInfo, c
 
     if (parent) {
         parentInput.appendChild(block);
+        // Lets the flyout drop this wrapper when a tutorial block config already shows the same child in the same parent input
+        parent.setAttribute("data-toolboxParentInput", parentInput.getAttribute("name"));
+        parent.setAttribute("data-toolboxParentChild", block.getAttribute("type"));
         return parent;
     }
 
