@@ -485,6 +485,11 @@ namespace pxt.sprite {
 
     const assetTagsCache = new WeakMap<pxtc.ApisInfo, globalThis.Map<string, string[]>>();
 
+    /** True for tags a package added with JRES assetTags, which are always written as "owner:tag". */
+    export function isPackageTag(tag: string): boolean {
+        return tag.indexOf(":") >= 0;
+    }
+
     /**
      * Collects the extra tags packages declare with JRES assetTags. Each tag gets the declaring
      * package's name as a prefix, so packages can't change the tags other filters rely on.

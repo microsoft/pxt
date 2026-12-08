@@ -27,7 +27,7 @@ import {
     getAvailableHomeSearchFilters,
     getHomeSearchFilterOptionCounts,
 } from "../../webapp/src/homeSearchFilters";
-import { sortGalleryTags } from "../../webapp/src/galleryTags";
+import { getGalleryFilterTags, sortGalleryTags } from "../../webapp/src/galleryTags";
 import { projectMayDeclareBlocks } from "../../webapp/src/cachedApiInfo";
 
 pxt.appTarget = {
@@ -1985,5 +1985,14 @@ describe("sortGalleryTags", () => {
 
     it("breaks label ties by tag so the order is deterministic", () => {
         chai.expect(sortGalleryTags(["b", "a"], () => "same")).deep.equals(["a", "b"]);
+    });
+
+    it("leaves package tags out of the gallery filter list", () => {
+        const asset = (tags: string[]) => ({ meta: { tags } }) as pxt.Asset;
+        const tags = getGalleryFilterTags([
+            asset(["Forest", "?Animals", "mypkg:featured", "?mypkg:hero", "tile"]),
+            asset(["forest", "Food"])
+        ], ["tile"], t => t);
+        chai.expect(tags).deep.equals(["animals", "food", "forest"]);
     });
 });
