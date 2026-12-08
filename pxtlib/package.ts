@@ -649,7 +649,7 @@ namespace pxt {
         dependencies(includeCpp = false): pxt.Map<string> {
             return packageUtils.getConfigDependencies(
                 this.config,
-                this.level == 0,
+                this.level == 0 && !this.ignoreTests,
                 includeCpp,
                 (id, version) => version != "*" || !!pxt.appTarget.bundledpkgs[id]
             );
@@ -894,11 +894,11 @@ namespace pxt {
         }
 
         static depWarnings: Map<boolean> = {}
-        getFiles(): string[] {
+        getFiles(target: AppTarget = pxt.appTarget): string[] {
             return packageUtils.getConfigFiles(
                 this.config,
                 this.level == 0 && !this.ignoreTests,
-                pxt.appTarget,
+                target,
                 id => {
                     const dep = this.parent.resolveDep(id);
                     return !!dep && !dep.cppOnly;
@@ -1151,7 +1151,6 @@ namespace pxt {
             const disabledVariants = pxt.appTarget.disabledVariants;
 
             let shimsGenerated = false
-            const extensionFiles: Map<string> = {};
             let extensionTarget: TargetBundle;
             const extensionHost: cpp.ExtensionInfoHost = {
                 cache: extensionInfoCache,
@@ -1169,9 +1168,9 @@ namespace pxt {
                 try {
                     const compileVariant = variant || pxt.appTargetVariant;
                     res.target = pxt.getAppTargetVariant(extensionTarget, compileVariant).compile;
-                    einfo = cpp.getExtensionInfo(extensionFiles, extensionTarget, compileVariant, extensionHost);
+                    einfo = cpp.getExtensionInfo(extensionInput, extensionTarget, compileVariant, extensionHost);
                     if (target.isNative) {
-                        cpp.injectProjectCompileData(einfo, extensionFiles, extensionTarget, compileVariant);
+                        cpp.injectProjectCompileData(einfo, extensionInput, extensionTarget, compileVariant);
                     }
 
                     if (!shimsGenerated && (einfo.shimsDTS || einfo.enumsDTS)) {
@@ -1189,7 +1188,7 @@ namespace pxt {
 
                 einfo.appVariant = variant;
 
-                const inf = target.isNative ? await this.host().getHexInfoAsync(einfo) : null
+                const inf = target.isNative ? await this.host().getHexInfoAsync(einfo, this) : null
 
                 einfo = U.flatClone(einfo)
                 if (!target.keepCppFiles) {
@@ -1206,29 +1205,7 @@ namespace pxt {
             await this.loadAsync()
             this.loadConfig(true);
             extensionTarget = pxt.getUnpatchedAppTarget();
-            for (const pkg of this.sortedDeps(true)) {
-                const prefix = pkg == this ? "" : "pxt_modules/" + pkg.id + "/";
-                const config = U.clone(pkg.config);
-                const resolveVersions = (deps: Map<string>): Map<string> => {
-                    const result: Map<string> = {};
-                    for (const id of Object.keys(deps || {})) {
-                        const dep = pkg.resolveDep(id);
-                        if (dep) result[id] = dep.version();
-                    }
-                    return result;
-                };
-                config.dependencies = resolveVersions(pkg.dependencies());
-                config.cppDependencies = resolveVersions(config.cppDependencies);
-                // testDependencies are merged into the main dependencies by pkg.dependencies(), so
-                // it's safe to delete them from the config object here
-                delete config.testDependencies;
-                if (pkg != this || pkg.ignoreTests) {
-                    delete config.testFiles;
-                }
-                extensionFiles[prefix + pxt.CONFIG_NAME] = JSON.stringify(config);
-                for (const fn of config.files.concat(config.testFiles || []))
-                    extensionFiles[prefix + fn] = pkg.readFile(fn);
-            }
+            const extensionInput = cpp.createExtensionInfoOptions(this);
 
             opts.bannedCategories = this.resolveBannedCategories();
             pxt.debug(`building: ${this.sortedDeps().map(p => p.config?.name).join(", ")}`)
@@ -1370,7 +1347,16 @@ namespace pxt {
             return cfg;
         }
 
-        async filesToBePublishedAsync(allowPrivate = false, packExternalExtensions = false): Promise<Map<string>> {
+        /**
+         * Target bundles also need build files that may be selected by a different project's dependencies.
+         * A bundle seeded before docs run can omit declarations that have not been generated yet.
+         */
+        async filesToBePublishedAsync(
+            allowPrivate = false,
+            packExternalExtensions = false,
+            includeAllBuildFiles = false,
+            allowMissingGeneratedFiles = false
+        ): Promise<Map<string>> {
             const files: Map<string> = {};
             await this.loadAsync();
 
@@ -1379,12 +1365,23 @@ namespace pxt {
 
             const cfg = this.prepareConfigToBePublished();
             files[pxt.CONFIG_NAME] = pxt.Package.stringifyConfig(cfg);
-            for (let f of this.getFiles()) {
+            const selectedFiles = this.getFiles();
+            const filenames = selectedFiles.slice();
+            if (includeAllBuildFiles) {
+                for (const filename of this.config.files.concat(this.config.testFiles || []).filter(packageUtils.isBuildFile)) {
+                    if (filenames.indexOf(filename) < 0)
+                        filenames.push(filename);
+                }
+            }
+            for (let f of filenames) {
                 // already stored
                 if (f === pxt.CONFIG_NAME || f === HISTORY_FILE) continue;
                 let str = this.readFile(f)
-                if (str == null)
+                if (str == null) {
+                    if (allowMissingGeneratedFiles && (f == "shims.d.ts" || f == "enums.d.ts" || f == "dal.d.ts")) continue;
+                    if (includeAllBuildFiles && packageUtils.isBuildFile(f) && selectedFiles.indexOf(f) < 0) continue;
                     U.userError("referenced file missing: " + f)
+                }
                 files[f] = str
             }
 

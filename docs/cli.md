@@ -108,3 +108,9 @@ Run ``pxt help`` for the list of all commands. The following list of links conta
 * [update](/cli/update), updates the ``pxt-core`` dependency and runs installation steps
 * [buildsprites](/cli/buildsprites), encode sprite images into a ``jres`` resource
 * [login](/cli/login), store a GitHub token
+
+## Emergency native-build bypass
+
+Target maintainers who have already validated build-file changes locally can use
+the [emergency native-build bypass](/cli/native-build-bypass) to run the remaining
+target checks without building native images.

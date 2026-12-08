@@ -1,8 +1,7 @@
 namespace pxt.cpp {
     import U = pxtc.Util;
 
-    export interface CompileExtProjectReq {
-        files: Map<string>;
+    export interface CompileExtProjectReq extends packageUtils.ExtensionInfoOptions {
         target: string;
         variant: string;
         versions: { target: string; [key: string]: string };
@@ -10,93 +9,30 @@ namespace pxt.cpp {
     }
 
     export function createExtensionInfoRequest(
-        files: Map<string>,
+        input: packageUtils.ExtensionInfoOptions,
         target: TargetBundle,
         variant: string
     ): string {
         if (!target || !target.id || !target.versions?.target)
             U.userError("A target ID and version are required to create an extension info request.");
         const appTarget = getAppTargetVariant(target, variant);
-        const configs: Map<PackageConfig> = Object.create(null);
-        const aliases: Map<string[]> = Object.create(null);
-        for (const filename of Object.keys(files).sort()) {
-            const match = /^(pxt_modules\/(.+)\/)?pxt\.json$/.exec(filename);
-            if (!match) continue;
-            const path = match[1] || "";
-            const config = configs[path] = JSON.parse(files[filename]) as PackageConfig;
-            // Nested directories (e.g. file: dependencies) only resolve by exact path,
-            // matching getExtensionInfo
-            if (!path || match[2].indexOf("/") >= 0) continue;
-            for (const id of [match[2], config.name]) {
-                if (!id) continue;
-                for (const alias of [id, id.replace(/---.*/, "")]) {
-                    const paths = aliases[alias] || (aliases[alias] = []);
-                    if (paths.indexOf(path) < 0) paths.push(path);
-                }
-            }
-        }
-        const resolvePath = (id: string): string => {
-            if (id == "this") return "";
-            const exact = "pxt_modules/" + id + "/";
-            if (configs[exact]) return exact;
-            const paths = aliases[id];
-            if (paths && paths.length > 1)
-                U.userError(`extension ${id} matches multiple directories: ${paths.join(", ")}`);
-            return paths && paths[0];
-        };
-        const dependencies = (path: string): Map<string> => packageUtils.getConfigDependencies(
-            configs[path], !path, false, id => resolvePath(id) != null
-        );
-        const packages: Map<string> = Object.create(null);
-        const runtimePackages: Map<boolean> = Object.create(null);
-        const visit = (id: string, version: string, runtime: boolean): void => {
-            const path = resolvePath(id);
-            if (path == null || !configs[path])
-                U.userError(`extension ${id} is missing pxt.json`);
-            if (runtimePackages[path] || (!runtime && packages[path] != null)) return;
-            const config = configs[path];
-            if (!config.dependencies || !Array.isArray(config.files))
-                U.userError(`Invalid pxt.json in extension ${id}`);
-            if (runtime) runtimePackages[path] = true;
-            if (packages[path] == null) {
-                packageUtils.removeUnsupportedPackageConfigFields(
-                    config, path + "pxt.json", message => pxt.log(message)
-                );
-                packages[path] = version;
-            }
-            const deps = dependencies(path);
-            for (const dep of Object.keys(deps).sort())
-                visit(dep, deps[dep], runtime);
-            for (const dep of Object.keys(config.cppDependencies || {}).sort())
-                visit(dep, config.cppDependencies[dep], false);
-        };
-        visit("this", "file:.", true);
+        const packages = packageUtils.prepareExtensionPackages(input, appTarget, variant, message => pxt.log(message));
 
-        const requestFiles: Map<string> = {};
-        const nativeDependencies: Map<string> = {};
-        const forceUtf8 = !appTarget.compile.utf8 &&
-            Object.keys(packages).some(path => configs[path].utf8);
-        for (const path of Object.keys(packages).sort()) {
-            const original = configs[path];
-            const id = path ? path.slice("pxt_modules/".length, -1) : "this";
-
-            const nativeFiles = packageUtils.getConfigFiles(
-                original, !path, appTarget, dep => !!runtimePackages[resolvePath(dep)],
-                condition => pxt.log(`invalid dependency expression: ${condition} in ${id}`)
-            ).filter(filename => filename == "dal.d.ts" ||
-                /\.(h|cpp|c|S|s|mk)$/.test(filename));
-
-            const disabled = packageUtils.isVariantDisabled(original, variant) ||
-                Object.keys(dependencies(path)).some(dep =>
-                    packageUtils.isVariantDisabled(configs[resolvePath(dep)], variant));
+        const requestPackages: Map<packageUtils.ExtensionPackageInput> = Object.create(null);
+        for (const pkg of packages) {
+            const { id, config: original } = pkg;
+            const packageFiles = pkg.selectedFiles.filter(filename => filename == "dal.d.ts" ||
+                /\.(h|cpp|c|S|s)$/.test(filename) || packageUtils.isBuildFile(filename));
+            const nativeFiles = packageFiles.filter(filename => !packageUtils.isBuildFile(filename));
 
             const config: PackageConfig = {
-                name: path ? original.name : "this",
+                name: id == input.rootId && pkg.nativeName == "this" ? "pxt-project" : original.name,
                 dependencies: {},
-                files: nativeFiles
+                files: packageFiles
             };
 
-            if (disabled) config.disablesVariants = [variant];
+            if (original.disablesVariants) config.disablesVariants = original.disablesVariants;
+            if (original.utf8 !== undefined) config.utf8 = original.utf8;
 
             if (original.yotta) {
                 const yotta = original.yotta;
@@ -110,23 +46,20 @@ namespace pxt.cpp {
             }
 
             if (original.codal) config.codal = original.codal;
-            if (path && !nativeFiles.length && !disabled && !config.yotta && !config.codal) continue;
-            if (path) nativeDependencies[id] = packages[path];
-            requestFiles[path + "pxt.json"] = canonicalJson(config);
+            const files: Map<string> = Object.create(null);
             for (const filename of nativeFiles) {
-                if (files[path + filename] != null)
-                    requestFiles[path + filename] = files[path + filename];
+                const content = Object.prototype.hasOwnProperty.call(pkg.files, filename) ? pkg.files[filename] : undefined;
+                if (content != null) files[filename] = content;
             }
+            requestPackages[id] = {
+                config, files, source: pkg.source, nativeName: pkg.nativeName, bundleId: pkg.bundleId,
+                dependencies: pkg.dependencies, cppDependencies: pkg.cppDependencies
+            };
         }
 
-        // Flatten through cppDependencies so disabled transitive packages do not
-        // accidentally disable the root, and runtime membership is no longer needed.
-        const mainConfig = JSON.parse(requestFiles["pxt.json"]) as PackageConfig;
-        mainConfig.cppDependencies = nativeDependencies;
-        if (forceUtf8) mainConfig.utf8 = true;
-        requestFiles["pxt.json"] = canonicalJson(mainConfig);
         return canonicalJson({
-            files: requestFiles,
+            rootId: input.rootId,
+            packages: requestPackages,
             target: target.id,
             versions: target.versions as CompileExtProjectReq["versions"],
             variant: variant || "",
@@ -146,11 +79,11 @@ namespace pxt.cpp {
 
     export function injectProjectCompileData(
         extensionInfo: pxtc.ExtensionInfo,
-        files: Map<string>,
+        input: packageUtils.ExtensionInfoOptions,
         target: TargetBundle,
         variant: string
-    ) {
-        const data = createExtensionInfoRequest(files, target, variant);
+    ): void {
+        const data = createExtensionInfoRequest(input, target, variant);
 
         extensionInfo.projectCompileData = ts.pxtc.encodeBase64(U.toUTF8(data));
         extensionInfo.projectCompileSha = ts.pxtc.BrowserImpl.sha256buffer(U.toUTF8Array(data));

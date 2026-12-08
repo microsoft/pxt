@@ -2404,7 +2404,8 @@ export class Editor extends toolboxeditor.ToolboxEditor {
 
         this.currentFlyoutKey = flyoutName;
         const flyout = this.editor.getFlyout();
-        flyout.show(xmlList);
+        const overrides = xmlList.filter(block => block?.getAttribute("data-isBlockConfigOverride") === "true");
+        flyout.show(overrides.length ? xmlList.filter(block => !isShownByBlockConfig(block, overrides)) : xmlList);
         flyout.scrollToStart();
     }
 
@@ -3172,4 +3173,16 @@ function getBlockConfigXml(block: toolbox.BlockDefinition, blockConfig: pxt.tuto
         return xml;
     }
     return undefined;
+}
+
+function isShownByBlockConfig(block: Element, overrides: Element[]) {
+    const childType = block?.getAttribute("data-toolboxParentChild");
+    if (!childType) return false;
+
+    const inputName = block.getAttribute("data-toolboxParentInput");
+    const selector = `[type="${block.getAttribute("type")}"] > value[name="${inputName}"] > [type="${childType}"]`;
+    return overrides.some(override => Array.from(override.querySelectorAll(selector)).some(child =>
+        // Decompiled configs keep the default shadow next to the real block, so only count the shadow when it's alone
+        child.localName === "block" || !Array.from(child.parentElement.children).some(sibling => sibling.localName === "block")
+    ));
 }
