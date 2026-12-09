@@ -3329,6 +3329,22 @@ class Host
     fileOverrides: Map<string> = {}
     queue = new pxt.Util.PromiseQueue();
 
+    getBundledPackageId(pkg: pxt.Package): string | undefined {
+        if (pkg.level != 0 && pkg.verProtocol() != "file") return undefined;
+        const directory = path.dirname(this.resolve(pkg, pxt.CONFIG_NAME));
+        if (!nodeutil.existsDirSync(directory)) return undefined;
+        const realDirectory = fs.realpathSync(directory);
+        const bundledDirectory = (pxt.appTarget.bundleddirs || []).find(dirname => {
+            if (/prj$/.test(dirname)) return false;
+            const bundledPath = path.resolve(nodeutil.targetDir, dirname);
+            const override = /node_modules[\\\/][^\\\/]*[\\\/]libs[\\\/](\w+)$/i.exec(bundledPath);
+            const overridePath = override && path.join(nodeutil.targetDir, "libs", override[1]);
+            return [bundledPath, overridePath].some(candidate => candidate &&
+                nodeutil.existsDirSync(candidate) && path.relative(fs.realpathSync(candidate), realDirectory) == "");
+        });
+        return bundledDirectory && path.basename(bundledDirectory);
+    }
+
     resolve(module: pxt.Package, filename: string) {
         //pxt.debug(`resolving ${module.level}:${module.id} -- ${filename} in ${path.resolve(".")}`)
         if (module.level == 0) {
