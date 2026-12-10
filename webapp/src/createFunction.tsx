@@ -16,6 +16,7 @@ export interface CreateFunctionDialogState {
     initialMutation?: Element;
     functionBeingEdited?: pxtblockly.FunctionDeclarationBlock;
     mainWorkspace?: Blockly.Workspace;
+    isCreating?: boolean;
 }
 
 export class CreateFunctionDialog extends data.Component<ISettingsProps, CreateFunctionDialogState> {
@@ -28,7 +29,8 @@ export class CreateFunctionDialog extends data.Component<ISettingsProps, CreateF
             functionEditorWorkspace: null,
             functionCallback: null,
             initialMutation: null,
-            functionBeingEdited: null
+            functionBeingEdited: null,
+            isCreating: false
         };
 
         this.hide = this.hide.bind(this);
@@ -47,17 +49,21 @@ export class CreateFunctionDialog extends data.Component<ISettingsProps, CreateF
             visible: false, functionEditorWorkspace: null,
             functionCallback: null,
             initialMutation: null,
-            functionBeingEdited: null
+            functionBeingEdited: null,
+            isCreating: false
         });
     }
 
     show(initialMutation: Element, cb: pxtblockly.ConfirmEditCallback, mainWorkspace: Blockly.Workspace) {
         pxt.tickEvent('createfunction.show', null, { interactiveConsent: false });
+        // A new function has no definition block in the workspace yet
+        const isCreating = !pxtblockly.getDefinition(initialMutation.getAttribute("name"), mainWorkspace);
         this.setState({
             visible: true,
             functionCallback: cb,
             initialMutation,
-            mainWorkspace
+            mainWorkspace,
+            isCreating
         });
     }
 
@@ -146,7 +152,7 @@ export class CreateFunctionDialog extends data.Component<ISettingsProps, CreateF
     // TODO fix mobile confirm buttons (no text, but still space for text)
 
     renderCore() {
-        const { visible } = this.state;
+        const { visible, isCreating } = this.state;
         const actions: sui.ModalButton[] = [
             {
                 label: lf("Done"),
@@ -160,7 +166,7 @@ export class CreateFunctionDialog extends data.Component<ISettingsProps, CreateF
         return (
             <sui.Modal isOpen={visible} className={classes} size="large"
                 closeOnEscape={false} closeIcon={true} closeOnDimmerClick={false} closeOnDocumentClick={false}
-                dimmer={true} buttons={actions} header={lf("Edit Function")}
+                dimmer={true} buttons={actions} header={isCreating ? lf("Create Function") : lf("Edit Function")}
                 modalDidOpen={this.modalDidOpen}
                 onClose={this.hide}
             >
