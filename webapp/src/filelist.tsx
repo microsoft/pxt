@@ -14,6 +14,7 @@ import { classList } from "../../react-common/components/util";
 interface FileListState {
     currentFile?: IFile;
     expandedPkg?: string;
+    expandedFolders?: pxt.Map<boolean>;
 }
 
 const customFile = "custom.ts";
@@ -63,6 +64,7 @@ export class FileList extends data.Component<ISettingsProps, FileListState> {
     constructor(props: ISettingsProps) {
         super(props);
         this.state = {
+            expandedFolders: {}
         }
 
         this.toggleVisibility = this.toggleVisibility.bind(this);
@@ -74,6 +76,7 @@ export class FileList extends data.Component<ISettingsProps, FileListState> {
         this.removePkg = this.removePkg.bind(this);
         this.updatePkg = this.updatePkg.bind(this);
         this.togglePkg = this.togglePkg.bind(this);
+        this.toggleFolder = this.toggleFolder.bind(this);
         this.navigateToError = this.navigateToError.bind(this);
     }
 
@@ -87,7 +90,18 @@ export class FileList extends data.Component<ISettingsProps, FileListState> {
                     expandedPkg = p.getPkgId();
                 }
             })
-            this.setState({ expandedPkg: expandedPkg, currentFile: currentFile });
+            let expandedFolders = this.state.expandedFolders;
+            if (currentFile && currentFile.name) {
+                const i = currentFile.name.lastIndexOf("/");
+                if (i >= 0) {
+                    const folder = currentFile.name.slice(0, i);
+                    const folderKey = (expandedPkg || "") + "/" + folder;
+                    if (!expandedFolders || !expandedFolders[folderKey]) {
+                        expandedFolders = { ...(expandedFolders || {}), [folderKey]: true };
+                    }
+                }
+            }
+            this.setState({ expandedPkg: expandedPkg, currentFile: currentFile, expandedFolders });
         }
     }
 
@@ -156,10 +170,24 @@ export class FileList extends data.Component<ISettingsProps, FileListState> {
             const ffiles = folders[folder] || (folders[folder] = []);
             ffiles.push(f);
         })
+        const expandedFolders = this.state.expandedFolders || {};
+        const pkgid = pkg.getPkgId();
         return Object.keys(folders)
-            .map(folder => <FolderTreeItem key={"folder-" + folder} folder={folder}>
-                {this.folderFilesOf(pkg, folder, folders[folder])}
-            </FolderTreeItem>)
+            .map(folder => {
+                const folderKey = pkgid + "/" + folder;
+                return (
+                    <FolderTreeItem
+                        key={"folder-" + folder}
+                        folder={folder}
+                        folderKey={folderKey}
+                        isExpanded={!!expandedFolders[folderKey]}
+                        onItemClick={this.toggleFolder}
+                        className={!pkg.isTopLevel() ? "nested" : undefined}
+                    >
+                        {this.folderFilesOf(pkg, folder, folders[folder])}
+                    </FolderTreeItem>
+                );
+            })
             .reduce((l, r) => l.concat(r), [])
     }
 
@@ -268,6 +296,12 @@ export class FileList extends data.Component<ISettingsProps, FileListState> {
 
     private togglePkg(p: pkg.EditorPackage) {
         this.setState({ expandedPkg: this.state.expandedPkg == p.getPkgId() ? undefined : p.getPkgId() });
+    }
+
+    private toggleFolder(folderKey: string) {
+        const expandedFolders = { ...(this.state.expandedFolders || {}) };
+        expandedFolders[folderKey] = !expandedFolders[folderKey];
+        this.setState({ expandedFolders });
     }
 
     private filesWithHeader(p: pkg.EditorPackage) {
@@ -445,16 +479,26 @@ export class FileList extends data.Component<ISettingsProps, FileListState> {
 
 interface FolderTreeItemProps {
     folder: string;
+    folderKey: string;
+    isExpanded: boolean;
+    onItemClick: (folderKey: string) => void;
+    className?: string;
     children: any;
 }
 
 class FolderTreeItem extends sui.StatelessUIElement<FolderTreeItemProps> {
     constructor(props: FolderTreeItemProps) {
         super(props);
+
+        this.handleClick = this.handleClick.bind(this);
+    }
+
+    handleClick() {
+        this.props.onItemClick(this.props.folderKey);
     }
 
     renderCore() {
-        const { folder, children } = this.props;
+        const { folder, isExpanded, className, children } = this.props;
 
         if (!folder)
             return children;
@@ -462,17 +506,22 @@ class FolderTreeItem extends sui.StatelessUIElement<FolderTreeItemProps> {
         return (
             <>
                 <div
-                    className="item file-list-item"
+                    className={classList("link item file-list-item", className)}
                     role="treeitem"
-                    aria-selected={false}
-                    aria-label={lf("Files in folder {0}", folder)}
+                    aria-selected={isExpanded}
+                    aria-expanded={isExpanded}
+                    aria-label={lf("Files in folder {0}, {1}", folder, isExpanded ? lf("expanded") : lf("collapsed"))}
+                    onClick={this.handleClick}
+                    tabIndex={0}
+                    onKeyDown={fireClickOnEnter}
                 >
+                    <i className={`folder ${isExpanded ? "open " : ""}outline icon`} />
                     <div className="file-list-item-contents">
                         {folder}
                     </div>
-                    <i className="folder open outline icon"/>
+                    <sui.Icon icon={`chevron ${isExpanded ? "up" : "down"} icon`} />
                 </div>
-                {children}
+                {isExpanded ? children : undefined}
             </>
         );
     }

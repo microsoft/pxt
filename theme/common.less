@@ -317,6 +317,11 @@ pre {
         &.nested {
             font-size: 0.9rem;
             padding-left: 2rem;
+
+            // Indent files inside folders of nested extensions deeper than the folder item
+            &.folderitem {
+                padding-left: 3rem;
+            }
         }
 
         & > i.icon.chevron {
@@ -325,7 +330,8 @@ pre {
         }
 
         & > i.icon.folder {
-            margin-right: 0.3rem;
+            margin-left: 0;
+            margin-right: 0.75rem;
         }
 
         &:focus-visible {
@@ -350,6 +356,11 @@ pre {
 
 .filemenu .folderitem.item {
     padding-left: 2rem;
+}
+
+// Indent files inside folders of nested extensions deeper than the folder item
+.filemenu .nested.folderitem.item {
+    padding-left: 3rem;
 }
 
 #simulators {
