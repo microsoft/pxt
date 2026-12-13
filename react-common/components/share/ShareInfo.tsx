@@ -531,13 +531,15 @@ export const ShareInfo = (props: ShareInfoProps) => {
                                             onClick={handleDeviceShareClick} />
                                     }
                                 </div>
-                                <Button
-                                    className="menu-button project-qrcode"
-                                    buttonRef={handleQRCodeButtonRef}
-                                    title={lf("Show QR Code")}
-                                    label={<img className="qrcode-image" src={shareData?.qr} alt={lf("QR code to access your project")} aria-label={lf("Project share link QR code")}/>}
-                                    onClick={handleQRCodeClick}
-                                />
+                                {shareData?.qr &&
+                                    <Button
+                                        className="menu-button project-qrcode"
+                                        buttonRef={handleQRCodeButtonRef}
+                                        title={lf("Show QR Code")}
+                                        label={<img className="qrcode-image" src={shareData.qr} alt={lf("QR code to access your project")} aria-label={lf("Project share link QR code")}/>}
+                                        onClick={handleQRCodeClick}
+                                    />
+                                }
                             </div>
                         </div>
                     }
@@ -584,10 +586,10 @@ export const ShareInfo = (props: ShareInfoProps) => {
                     simRecorder={simRecorder}/>}
             </div>
 
-            {showQRCode &&
+            {showQRCode && shareData?.qr &&
                 <Modal title={lf("QR Code")} onClose={handleQRCodeModalClose} ariaLabel={lf("QR Code modal")} >
                     <div className="qrcode-modal-body">
-                        <img className="qrcode-image" src={shareData?.qr} alt={lf("QR code to access your project")} aria-label={lf("Project share link QR code enlarged")} />
+                        <img className="qrcode-image" src={shareData.qr} alt={lf("QR code to access your project")} aria-label={lf("Project share link QR code enlarged")} />
                     </div>
                 </Modal>
             }
