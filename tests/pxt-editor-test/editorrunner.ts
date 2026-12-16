@@ -27,7 +27,7 @@ import {
     getAvailableHomeSearchFilters,
     getHomeSearchFilterOptionCounts,
 } from "../../webapp/src/homeSearchFilters";
-import { sortGalleryTags } from "../../webapp/src/galleryTags";
+import { getGalleryFilterTags, sortGalleryTags } from "../../webapp/src/galleryTags";
 import { projectMayDeclareBlocks } from "../../webapp/src/cachedApiInfo";
 
 pxt.appTarget = {
@@ -112,7 +112,14 @@ describe("library-owned picker catalogs", () => {
                     tabs: [{ id: "all", name: "All", flat: true, weight: 0 }, { id: "animals", name: "Animals", tags: ["animal"], weight: 80 }],
                     groups: [{ id: "birds", name: "Birds", tags: ["bird"] }],
                     filters: [{ id: "playable", name: "Playable", tags: ["playable"] }]
-                } }
+                } },
+                tags: id === "alpha" ? { assetTags: {
+                    "TEST_HORSE": ["mount", "MOUNT"],
+                    "animals.Horse": ["wild"],
+                    "assets.horse": ["?favorite"],
+                    "assets.saddle": ["gear"],
+                    "Missing.Constant": ["mount"]
+                } } : { assetTagsOwner: "alpha", assetTags: { "animals.Horse": ["mount"] } }
             }) };
             main.deps[id] = dep;
         }
@@ -125,6 +132,41 @@ describe("library-owned picker catalogs", () => {
         chai.expect(pxt.getGridPickerCatalog(resources, "beta.pickers.icons").groups[0].name).equals("Birds");
         chai.expect(pxt.getGridPickerCatalog(resources, "missing")).equals(undefined);
         chai.expect(Object.keys(resources)).contains("alpha.pickers.icons").and.contains("beta.pickers.icons");
+    });
+
+    it("adds package-prefixed tags to existing assets and warns without failing on unknown references", () => {
+        const jres = catalogPackage().getJRes();
+        jres["assets.horse"] = { id: "assets.horse", data: "", mimeType: "image/png", tags: ["animal"] };
+        jres["assets.saddle"] = { id: "assets.saddle", data: "", mimeType: "image/png" };
+        const horse: pxtc.SymbolInfo = {
+            kind: pxtc.SymbolKind.EnumMember, qName: "animals.Horse", name: "Horse", namespace: "animals",
+            fileName: "animals.ts", parameters: [], retType: "animals",
+            attributes: { callingConvention: 0, paramDefl: {}, jres: "assets.horse", tags: "tameable" }
+        };
+        const alias: pxtc.SymbolInfo = {
+            ...horse, qName: "TEST_HORSE", name: "TEST_HORSE", kind: pxtc.SymbolKind.Variable,
+            attributes: { callingConvention: 0, paramDefl: {}, enumIdentity: horse.qName }
+        };
+        const apis: pxtc.ApisInfo = { jres, byQName: { [horse.qName]: horse, [alias.qName]: alias } };
+
+        const warnings: string[] = [];
+        const warn = console.warn;
+        console.warn = (message: string) => warnings.push(message);
+        try {
+            const tags = ["tameable", "animal", "alpha:mount", "alpha:wild", "beta:mount", "?alpha:favorite"];
+            chai.expect(pxt.sprite.getSymbolTags(apis, horse)).deep.equals(tags);
+            chai.expect(jres["assets.horse"].tags).deep.equals(["animal"]);
+            chai.expect(pxt.sprite.compileTagFilter("alpha:mount alpha:favorite")(tags)).equals(true);
+            chai.expect(pxt.sprite.compileTagFilter("mount")(tags)).equals(false);
+
+            const byId = pxt.sprite.getSymbolTagsById(apis);
+            chai.expect(byId["assets.horse"]).deep.equals(tags);
+            chai.expect(byId["assets.saddle"]).deep.equals(["alpha:gear"]);
+            chai.expect(warnings).to.have.length(1);
+            chai.expect(warnings[0]).to.include("Missing.Constant");
+        } finally {
+            console.warn = warn;
+        }
     });
 
     describe("picker weight ordering", () => {
@@ -1943,5 +1985,14 @@ describe("sortGalleryTags", () => {
 
     it("breaks label ties by tag so the order is deterministic", () => {
         chai.expect(sortGalleryTags(["b", "a"], () => "same")).deep.equals(["a", "b"]);
+    });
+
+    it("leaves package tags out of the gallery filter list", () => {
+        const asset = (tags: string[]) => ({ meta: { tags } }) as pxt.Asset;
+        const tags = getGalleryFilterTags([
+            asset(["Forest", "?Animals", "mypkg:featured", "?mypkg:hero", "tile"]),
+            asset(["forest", "Food"])
+        ], ["tile"], t => t);
+        chai.expect(tags).deep.equals(["animals", "food", "forest"]);
     });
 });

@@ -473,10 +473,69 @@ namespace pxt.sprite {
 
     export function getSymbolTags(apis: pxtc.ApisInfo, symbol?: pxtc.SymbolInfo): string[] {
         if (!symbol) return [];
+        const resource = getSymbolResource(apis, symbol);
+        const assetTags = getAssetTags(apis);
         return parseTags([
             ...parseTags(symbol.attributes.tags),
-            ...parseTags(getSymbolResource(apis, symbol)?.tags)
+            ...parseTags(resource?.tags),
+            ...(assetTags.get(symbol.qName) || []),
+            ...(assetTags.get(resource?.id) || [])
         ]);
+    }
+
+    const assetTagsCache = new WeakMap<pxtc.ApisInfo, globalThis.Map<string, string[]>>();
+
+    /** True for tags a package added with JRES assetTags, which are always written as "owner:tag". */
+    export function isPackageTag(tag: string): boolean {
+        return tag.indexOf(":") >= 0;
+    }
+
+    /**
+     * Collects the extra tags packages declare with JRES assetTags. Each tag gets the declaring
+     * package's name as a prefix, so packages can't change the tags other filters rely on.
+     */
+    function getAssetTags(apis: pxtc.ApisInfo): globalThis.Map<string, string[]> {
+        let result = assetTagsCache.get(apis);
+        if (result) return result;
+        assetTagsCache.set(apis, result = new Map());
+
+        for (const entry of Object.values(apis.jres || {})) {
+            const entries = entry.assetTags;
+            if (entries === undefined) continue;
+            const owner = entry.assetTagsOwner;
+            if (!owner || /[!?:\s]/.test(owner) || !entries || typeof entries !== "object" || Array.isArray(entries)) {
+                pxt.warn(`JRES "${entry.id}": invalid assetTags or package name.`);
+                continue;
+            }
+
+            for (const [reference, values] of Object.entries(entries)) {
+                const symbol = Object.prototype.hasOwnProperty.call(apis.byQName, reference) ? apis.byQName[reference] : undefined;
+                const identity = symbol?.attributes.enumIdentity;
+                const target = identity
+                    ? (Object.prototype.hasOwnProperty.call(apis.byQName, identity) ? apis.byQName[identity]?.qName : undefined)
+                    : symbol?.qName || (Object.prototype.hasOwnProperty.call(apis.jres, reference) ? reference : undefined);
+                if (!target) {
+                    pxt.warn(`JRES "${entry.id}": assetTags references unknown asset or constant "${reference}".`);
+                    continue;
+                }
+                if (!Array.isArray(values) || !values.every(tag => typeof tag === "string")) {
+                    pxt.warn(`JRES "${entry.id}": expected a list of tags for "${reference}".`);
+                    continue;
+                }
+
+                const extraTags: string[] = [];
+                for (const tag of parseTags(values)) {
+                    if (!/^\??[^!?:\s]+$/.test(tag)) {
+                        pxt.warn(`JRES "${entry.id}": invalid asset tag "${tag}" for "${reference}".`);
+                        continue;
+                    }
+                    // The optional marker must stay before the prefix for the shared tag filter.
+                    extraTags.push(tag.startsWith("?") ? `?${owner}:${tag.slice(1)}` : `${owner}:${tag}`);
+                }
+                if (extraTags.length) result.set(target, parseTags([...(result.get(target) || []), ...extraTags]));
+            }
+        }
+        return result;
     }
 
     /** Indexes merged API/resource tags for both symbolic and gallery resource IDs. */
@@ -491,6 +550,8 @@ namespace pxt.sprite {
                 if (id) result[id] = parseTags([...(result[id] || []), ...tags]);
             }
         }
+        // Gallery assets don't always have a symbol, so add tags declared directly on a JRES ID too.
+        getAssetTags(apis).forEach((tags, id) => result[id] = parseTags([...(result[id] || []), ...tags]));
         return result;
     }
 
