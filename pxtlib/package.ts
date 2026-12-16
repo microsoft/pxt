@@ -939,11 +939,12 @@ namespace pxt {
                 return Promise.all(filenames.map(
                     fn => pxt.Util.downloadLiveTranslationsAsync(lang, `${targetId}/${fn}-strings.json`)
                         .then(tr => {
+                            // live translations win, the bundled strings fill the keys they lack
+                            Util.jsonMergeFrom(r, this.bundledStringsForFile(lang, fn));
                             if (tr && Object.keys(tr).length) {
                                 Util.jsonMergeFrom(r, tr);
                             } else {
                                 pxt.tickEvent("translations.livetranslationsfailed", { "filename": fn });
-                                Util.jsonMergeFrom(r, this.bundledStringsForFile(lang, fn));
                             }
                         })
                         .catch(e => {
