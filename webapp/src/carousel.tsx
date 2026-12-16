@@ -194,7 +194,7 @@ export class Carousel extends data.Component<ICarouselProps, ICarouselState> {
 
         let up = (event: MouseEvent | TouchEvent | PointerEvent) => {
             if (this.isDragging) {
-                this.dragEnd(event);
+                this.dragEnd();
                 if (this.definitelyDragging) {
                     event.preventDefault();
                     event.stopPropagation();
@@ -272,22 +272,17 @@ export class Carousel extends data.Component<ICarouselProps, ICarouselState> {
         }
     }
 
-    private dragEnd(event?: MouseEvent | PointerEvent | TouchEvent) {
+    private dragEnd() {
         this.isDragging = false;
 
-        if (!event || this.definitelyDragging) {
+        if (this.definitelyDragging === DraggingDirection.X) {
             this.calculateIndex();
         }
         else {
-            const x = getX(event);
-            for (let i = 0; i < this.childrenElements.length; i++) {
-                const child = this.childrenElements[i];
-                const bounds = child.getBoundingClientRect();
-                if (bounds.right > x && bounds.left < x) {
-                    this.setIndex(i, 200);
-                    return;
-                }
-            }
+            // Don't scroll to another item on a tap: Safari hit tests the click after
+            // pointerup, so it would land on whatever moved under the finger. This only
+            // finishes an animation that dragStart() may have interrupted.
+            this.setIndex(this.index, 200);
         }
     }
 
