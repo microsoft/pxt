@@ -502,7 +502,7 @@ namespace pxt.sprite {
         for (const entry of Object.values(apis.jres || {})) {
             const entries = entry.assetTags;
             if (entries === undefined) continue;
-            const owner = entry.assetTagsOwner;
+            const owner = entry.packageName;
             if (!owner || /[!?:\s]/.test(owner) || !entries || typeof entries !== "object" || Array.isArray(entries)) {
                 pxt.warn(`JRES "${entry.id}": invalid assetTags or package name.`);
                 continue;

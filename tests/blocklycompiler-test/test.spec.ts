@@ -625,6 +625,32 @@ describe("blockly compiler", function () {
             chai.assert.equal(field?.textContent, "PickerAnimal.Cow");
         });
 
+        it("should apply JRES symbolAttributes without changing the symbol that gets cached", async () => {
+            const info = await getBlocksInfoAsync();
+            const symbol = info.apis.byQName["pickerTest.chooseOverridden"];
+            chai.assert.equal(symbol.attributes.block, "overridden %choice");
+            chai.assert.deepEqual(symbol.attributes.paramFieldEditorOptions["choice"], { enumNames: "PickerAnimal", filter: "testlib:featured" });
+            chai.assert.isUndefined(symbol.attributes.shim);
+            const workspace = new Blockly.Workspace();
+            try {
+                const block = workspace.newBlock("picker_choose_overridden");
+                chai.assert.include(block.toString(), "overridden");
+                chai.assert.equal(block.getFieldValue("choice"), "PickerAnimal.Cow");
+            } finally {
+                workspace.dispose();
+            }
+
+            const cached = pxtc.Util.clone(pxtc.withoutSymbolAttributes(symbol));
+            chai.assert.isUndefined(cached.unmodified);
+            chai.assert.equal(cached.attributes.block, "original %choice");
+            chai.assert.isUndefined(cached.attributes.paramFieldEditorOptions["choice"].filter);
+            chai.assert.isUndefined(cached.parameters[0].default);
+
+            const reloaded: pxtc.ApisInfo = { byQName: { [cached.qName]: cached }, jres: info.apis.jres };
+            pxtc.applySymbolAttributes(reloaded);
+            chai.assert.deepEqual(reloaded.byQName[cached.qName].attributes, symbol.attributes);
+        });
+
         it("should round trip configured gridpicker enum sources and resolved parameter names", async () => {
             await getBlocksInfoAsync();
             const source = [

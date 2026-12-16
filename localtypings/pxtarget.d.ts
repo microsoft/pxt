@@ -1150,6 +1150,8 @@ declare namespace ts.pxtc {
         pyQName?: string;
         snippetAddsDefinitions?: boolean;
         isStatic?: boolean;
+        // the attributes and parameters before JRES symbolAttributes were applied; restored before caching
+        unmodified?: { attributes: CommentAttrs; parameters: ParameterDesc[] };
     }
 
     interface ApisInfo {

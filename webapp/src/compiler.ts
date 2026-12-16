@@ -755,6 +755,9 @@ async function getCachedApiInfoAsync(project: pkg.EditorPackage, bundled: pxt.Ma
         }
     }
 
+    // Cached entries are stored without other packages' symbolAttributes, so apply this project's now.
+    pxtc.applySymbolAttributes(result);
+
     return result;
 }
 
@@ -805,8 +808,9 @@ async function cacheApiInfoAsync(project: pkg.EditorPackage, info: pxtc.ApisInfo
 
 function cleanApiForCache(apiInfo: pxtc.SymbolInfo) {
     // Create a copy of the API info since we want to remove the package list.
-    // Most info objects won't have a package list
-    const cachedEntry = U.clone(apiInfo);
+    // Most info objects won't have a package list. Other packages may have changed this
+    // symbol's attributes for this project only, so store it as its own package declared it.
+    const cachedEntry = U.clone(pxtc.withoutSymbolAttributes(apiInfo));
 
     // strip the pkg array to not store duplicate info
     delete cachedEntry.pkgs;

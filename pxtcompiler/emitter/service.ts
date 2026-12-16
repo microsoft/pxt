@@ -611,6 +611,8 @@ namespace ts.pxtc {
             }
         }
 
+        applySymbolAttributes(res);
+
         // transitive closure of inheritance
         let closed: pxt.Map<boolean> = {}
         let closeSi = (si: SymbolInfo) => {
