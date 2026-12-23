@@ -94,7 +94,7 @@
     "puppeteer": "25.14.0",
     "rimraf": "2.5.4",
     "rtlcss": "4.3.0",
-    "sanitize-html": "2.18.1",
+    "sanitize-html": "2.18.2",
     "semantic-ui-less": "2.4.1",
     "terser": "5.44.0"
   },
