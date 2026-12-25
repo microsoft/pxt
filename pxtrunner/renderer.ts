@@ -937,7 +937,7 @@ function addSymbolCardItem(ul: Element, symbol: pxtc.SymbolInfo, cardStyle?: str
         // default to text
         // no block available here
         addCardItem(ul, {
-            name: symbol.qName,
+            name: attributes.blockAliasFor || symbol.qName,
             description: attributes.jsDoc,
             url: attributes.help || undefined,
             style: cardStyle

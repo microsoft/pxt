@@ -12,6 +12,7 @@ import "./fieldUserEnum.spec";
 import "./localization.spec";
 import "./workspaceResize.spec";
 import "./blockInjection.spec";
+import "./codecard.spec";
 import "./tutorialToolbox.spec";
 import "./gridpicker.spec";
 

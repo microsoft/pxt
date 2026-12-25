@@ -63,9 +63,12 @@ export function installHelpResources(id: string, name: string, tooltip: any, url
 }
 
 export function mkCard(fn: pxtc.SymbolInfo, blockXml: HTMLElement): pxt.CodeCard {
+    const alias = fn.attributes.blockAliasFor;
     return {
+        // The scoped value field looks up the block's own symbol by this name, so it can't be the alias
         name: fn.namespace + '.' + fn.name,
-        shortName: fn.name,
+        // This is the name people see: "onItemDropped" rather than "_onItemDropped"
+        shortName: alias ? alias.substring(alias.lastIndexOf('.') + 1) : fn.name,
         description: fn.attributes.jsDoc,
         url: fn.attributes.help ? 'reference/' + fn.attributes.help.replace(/^\//, '') : undefined,
         blocksXml: `<xml xmlns="http://www.w3.org/1999/xhtml">${cleanOuterHTML(blockXml)}</xml>`,
