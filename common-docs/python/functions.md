@@ -23,8 +23,6 @@ def addToZ(x, y):
 sum = addToZ(1, 2)
 ```
 
-Python can figure the return type out by looking at the return statements, so you can optionally leave this off in many cases.
-
 ## Optional and Default Parameters
 
 The number of arguments given to a function has to match the number of parameters the function expects.
