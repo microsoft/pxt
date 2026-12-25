@@ -653,6 +653,21 @@ namespace ts.pxtc.Util {
         return arr[randomUint32() % arr.length];
     }
 
+    /**
+     * Writes a count of time units the way the user's language does, plurals included: negative
+     * amounts are in the past ("3 months ago"), positive ones in the future ("in 3 months").
+     */
+    function formatRelativeTime(amount: number, unit: Intl.RelativeTimeFormatUnit, localize: (count: number) => string): string {
+        const count = Math.floor(Math.abs(amount));
+        const lang = userLanguage();
+        // Intl silently switches to the browser's own language when it doesn't know the one we ask for,
+        // so check first. That also covers "pxt", the made-up language that translation mode uses.
+        if (!Intl.RelativeTimeFormat?.supportedLocalesOf(lang).length) {
+            return localize(count);
+        }
+        return new Intl.RelativeTimeFormat(lang, { numeric: "always" }).format(amount < 0 ? -count : count, unit);
+    }
+
     export function timeSince(time: number) {
         let now = Date.now();
         time *= 1000;
@@ -663,23 +678,23 @@ namespace ts.pxtc.Util {
             diff = -diff;
             if (diff < 60) return lf("in a few seconds");
             if (diff < 2 * 60) return lf("in a minute");
-            if (diff < 60 * 60) return lf("in {0} minute{0:s}", Math.floor(diff / 60));
+            if (diff < 60 * 60) return formatRelativeTime(diff / 60, "minute", n => lf("in {0} minute{0:s}", n));
             if (diff < 2 * 60 * 60) return lf("in an hour");
-            if (diff < 60 * 60 * 24) return lf("in {0} hour{0:s}", Math.floor(diff / 60 / 60))
-            if (diff < 60 * 60 * 24 * 30) return lf("in {0} day{0:s}", Math.floor(diff / 60 / 60 / 24))
-            if (diff < 60 * 60 * 24 * 365) return lf("in {0} month{0:s}", Math.floor(diff / 60 / 60 / 24 / 30))
-            return lf("in {0} year{0:s}", Math.floor(diff / 60 / 60 / 24 / 365))
+            if (diff < 60 * 60 * 24) return formatRelativeTime(diff / 60 / 60, "hour", n => lf("in {0} hour{0:s}", n))
+            if (diff < 60 * 60 * 24 * 30) return formatRelativeTime(diff / 60 / 60 / 24, "day", n => lf("in {0} day{0:s}", n))
+            if (diff < 60 * 60 * 24 * 365) return formatRelativeTime(diff / 60 / 60 / 24 / 30, "month", n => lf("in {0} month{0:s}", n))
+            return formatRelativeTime(diff / 60 / 60 / 24 / 365, "year", n => lf("in {0} year{0:s}", n))
         } else {
             if (diff < 0) return lf("now");
             if (diff < 10) return lf("a few seconds ago");
-            if (diff < 60) return lf("{0} second{0:s} ago", Math.floor(diff))
+            if (diff < 60) return formatRelativeTime(-diff, "second", n => lf("{0} second{0:s} ago", n))
             if (diff < 2 * 60) return lf("a minute ago");
-            if (diff < 60 * 60) return lf("{0} minute{0:s} ago", Math.floor(diff / 60))
+            if (diff < 60 * 60) return formatRelativeTime(-diff / 60, "minute", n => lf("{0} minute{0:s} ago", n))
             if (diff < 2 * 60 * 60) return lf("an hour ago");
-            if (diff < 60 * 60 * 24) return lf("{0} hour{0:s} ago", Math.floor(diff / 60 / 60))
-            if (diff < 60 * 60 * 24 * 30) return lf("{0} day{0:s} ago", Math.floor(diff / 60 / 60 / 24))
-            if (diff < 60 * 60 * 24 * 365) return lf("{0} month{0:s} ago", Math.floor(diff / 60 / 60 / 24 / 30))
-            return lf("{0} year{0:s} ago", Math.floor(diff / 60 / 60 / 24 / 365))
+            if (diff < 60 * 60 * 24) return formatRelativeTime(-diff / 60 / 60, "hour", n => lf("{0} hour{0:s} ago", n))
+            if (diff < 60 * 60 * 24 * 30) return formatRelativeTime(-diff / 60 / 60 / 24, "day", n => lf("{0} day{0:s} ago", n))
+            if (diff < 60 * 60 * 24 * 365) return formatRelativeTime(-diff / 60 / 60 / 24 / 30, "month", n => lf("{0} month{0:s} ago", n))
+            return formatRelativeTime(-diff / 60 / 60 / 24 / 365, "year", n => lf("{0} year{0:s} ago", n))
         }
     }
 

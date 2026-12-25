@@ -14,6 +14,7 @@
             "scripthost",
             "es2017",
             "ES2018.Promise",
+            "ES2020.Intl",
             "ES2021.String"
         ],
         "types": [

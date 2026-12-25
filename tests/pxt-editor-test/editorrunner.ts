@@ -1945,3 +1945,106 @@ describe("sortGalleryTags", () => {
         chai.expect(sortGalleryTags(["b", "a"], () => "same")).deep.equals(["a", "b"]);
     });
 });
+
+describe("timeSince", () => {
+    const MINUTE = 60;
+    const HOUR = 60 * MINUTE;
+    const DAY = 24 * HOUR;
+    const MONTH = 30 * DAY;
+    const YEAR = 365 * DAY;
+
+    const intl = Intl as { RelativeTimeFormat?: unknown };
+    const oldRelativeTimeFormat = intl.RelativeTimeFormat;
+    const oldNow = Date.now;
+    const oldLanguage = pxt.Util.userLanguage();
+    const oldStrings = pxt.Util.getLocalizedStrings();
+
+    beforeEach(() => {
+        Date.now = () => 1.8e12;
+    });
+
+    afterEach(() => {
+        intl.RelativeTimeFormat = oldRelativeTimeFormat;
+        Date.now = oldNow;
+        pxt.Util.setUserLanguage(oldLanguage);
+        pxt.Util.setLocalizedStrings(oldStrings);
+    });
+
+    const secondsFromNow = (seconds: number) => pxt.Util.timeSince(1.8e9 + seconds);
+
+    function expectEnglish() {
+        const expected: [number, string][] = [
+            [-5, "a few seconds ago"],
+            [-10, "10 seconds ago"],
+            [-59, "59 seconds ago"],
+            [-MINUTE, "a minute ago"],
+            [-2 * MINUTE, "2 minutes ago"],
+            [-HOUR, "an hour ago"],
+            [-23.9 * HOUR, "23 hours ago"],
+            [-DAY, "1 day ago"],
+            [-29 * DAY, "29 days ago"],
+            [-MONTH, "1 month ago"],
+            [-3 * MONTH, "3 months ago"],
+            [-YEAR, "1 year ago"],
+            [-2 * YEAR, "2 years ago"],
+            [20, "now"],
+            [45, "in a few seconds"],
+            [MINUTE, "in a minute"],
+            [5 * MINUTE, "in 5 minutes"],
+            [HOUR, "in an hour"],
+            [2 * HOUR, "in 2 hours"],
+            [DAY, "in 1 day"],
+            [2 * DAY, "in 2 days"],
+            [MONTH, "in 1 month"],
+            [3 * MONTH, "in 3 months"],
+            [YEAR, "in 1 year"],
+            [2 * YEAR, "in 2 years"],
+        ];
+        for (const [seconds, text] of expected) {
+            chai.expect(secondsFromNow(seconds)).equals(text);
+        }
+    }
+
+    it("describes past and future times in English", () => {
+        pxt.Util.setUserLanguage("en");
+        expectEnglish();
+    });
+
+    it("uses our own strings when the browser has no Intl.RelativeTimeFormat", () => {
+        intl.RelativeTimeFormat = undefined;
+        pxt.Util.setUserLanguage("en");
+        expectEnglish();
+    });
+
+    it("uses the plural forms of the user's language", () => {
+        // The approved es-MX translations. The months used to come out as "Hace 3 mesess"
+        pxt.Util.setUserLanguage("es-MX");
+        pxt.Util.setLocalizedStrings({
+            "a minute ago": "hace un minuto",
+            "{0} month{0:s} ago": "Hace {0} meses{0:s}"
+        });
+        chai.expect(secondsFromNow(-MINUTE)).equals("hace un minuto");
+        chai.expect(secondsFromNow(-MONTH)).equals("hace 1 mes");
+        chai.expect(secondsFromNow(-3 * MONTH)).equals("hace 3 meses");
+
+        pxt.Util.setUserLanguage("fr");
+        chai.expect(secondsFromNow(3 * MONTH)).equals("dans 3 mois");
+
+        // Polish has more than two forms
+        pxt.Util.setUserLanguage("pl");
+        chai.expect([1, 3, 5].map(n => secondsFromNow(-n * MONTH)))
+            .deep.equals(["1 miesiąc temu", "3 miesiące temu", "5 miesięcy temu"]);
+    });
+
+    it("keeps the translated string for a language the browser doesn't know", () => {
+        pxt.Util.setUserLanguage("gn");
+        pxt.Util.setLocalizedStrings({ "{0} month{0:s} ago": "translated {0}" });
+        chai.expect(secondsFromNow(-3 * MONTH)).equals("translated 3");
+    });
+
+    it("shows the string being translated in translation mode", () => {
+        pxt.Util.setUserLanguage(pxt.Util.TRANSLATION_LOCALE);
+        pxt.Util.setLocalizedStrings({ "{0} month{0:s} ago": "crwdns1:0{0}crwdne1:0" });
+        chai.expect(secondsFromNow(-3 * MONTH)).equals("crwdns1:03crwdne1:0");
+    });
+});
