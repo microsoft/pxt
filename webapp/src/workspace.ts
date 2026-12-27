@@ -1151,6 +1151,29 @@ export async function commitAsync(hd: Header, options: CommitOptions = {}) {
         }
     }
 
+    // GitHub keeps every file of base_tree that we don't mention, so files removed
+    // from the project have to be deleted explicitly
+    if (!options.filenamesToCommit) {
+        const baseEntry = pxt.github.lookupFile(parsed, gitjson.commit, pxt.CONFIG_NAME)
+        const baseCfg = pxt.Package.parseAndValidConfig(baseEntry?.blobContent)
+        // only files the project used to list, so we never touch other files in the repo
+        const removed = U.unique(baseCfg ? pxt.allPkgFiles(baseCfg) : [], f => f)
+            .filter(f => filenames.indexOf(f) < 0 && files[f] === undefined)
+        for (const path of removed) {
+            // GitHub rejects deleting a missing file. Without cached content we can't tell if
+            // this version was ever here (a pull skips files that are no longer listed), so keep it
+            if (pxt.github.lookupFile(parsed, gitjson.commit, path)?.blobContent != null) {
+                treeUpdate.tree.push({
+                    "path": pxt.github.join(parsed.fileName, path),
+                    "mode": "100644",
+                    "type": "blob",
+                    "sha": null,
+                    "url": undefined
+                })
+            }
+        }
+    }
+
     // create tree
     let treeId = await pxt.github.createObjectAsync(parsed.slug, "tree", treeUpdate)
     let commit: pxt.github.CreateCommitReq = {
