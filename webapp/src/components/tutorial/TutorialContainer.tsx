@@ -220,8 +220,12 @@ export function TutorialContainer(props: TutorialContainerProps) {
         setShowScrollGradient(contentDiv && ((contentDiv.scrollHeight - contentDiv.scrollTop - contentDiv.clientHeight) > 1));
     }
 
-    let modalActions: ModalButton[] = [{ label: lf("Ok"), onclick: onModalClose,
-        icon: "arrow circle right", className: "green" }];
+    let modalActions: ModalButton[] = [{
+        label: showNext ? lf("Next") : lf("Ok"),
+        onclick: onModalClose,
+        icon: showNext ? "arrow circle right" : "check",
+        className: "green"
+    }];
 
     if (showBack) modalActions.unshift({ label: lf("Back"), onclick: tutorialStepBack, className: "neutral",
         icon: "arrow circle left", disabled: !showBack, labelPosition: "left" })
